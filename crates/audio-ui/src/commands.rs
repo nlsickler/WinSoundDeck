@@ -299,6 +299,11 @@ pub async fn set_include_disconnected(include: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
 pub fn open_devtools(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         win.open_devtools();

@@ -107,6 +107,7 @@ fn main() {
             commands::forget_endpoint,
             commands::set_default_endpoint,
             commands::set_include_disconnected,
+            commands::get_app_version,
             commands::open_devtools,
             windows_shell::remove_windows_endpoint,
             windows_shell::open_bluetooth_settings,

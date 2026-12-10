@@ -41,6 +41,16 @@ export async function setupAppSettingsTab() {
   if (copyBtn) copyBtn.onclick = () => runDiagnostics(false);
   if (issueBtn) issueBtn.onclick = () => runDiagnostics(true);
 
+  const versionEl = document.getElementById("settings-version");
+  if (versionEl) {
+    try {
+      const version = await invoke("get_app_version");
+      versionEl.textContent = `WinSoundDeck v${version}`;
+    } catch (err) {
+      console.error("get_app_version error:", err);
+    }
+  }
+
   const cb = document.getElementById("launch-at-login-cb");
   if (!cb) return;
 
