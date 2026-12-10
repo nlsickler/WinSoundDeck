@@ -182,7 +182,13 @@ impl<'a> PresetEngine<'a> {
                 if let Ok(orig_id) = self.enumerator.default_endpoint_id(target.flow, role) {
                     snapshot.default_roles.push((role, target.flow, orig_id));
                 }
-                policy.set_default_endpoint(&ep.id, role)?;
+                if let Err(e) = policy.set_default_endpoint(&ep.id, role) {
+                    crate::log_warn!(
+                        "apply_preset: failed to set default {:?} for '{}': {e}",
+                        role,
+                        ep.friendly_name
+                    );
+                }
             }
 
             if target.master_volume.is_some() || target.master_mute.is_some() {
@@ -192,10 +198,20 @@ impl<'a> PresetEngine<'a> {
                         .push((target.flow, ep.id.clone(), orig_state));
                 }
                 if let Some(vol) = target.master_volume {
-                    ep.set_master_volume(vol)?;
+                    if let Err(e) = ep.set_master_volume(vol) {
+                        crate::log_warn!(
+                            "apply_preset: failed to set volume for '{}': {e}",
+                            ep.friendly_name
+                        );
+                    }
                 }
                 if let Some(mute) = target.master_mute {
-                    ep.set_master_mute(mute)?;
+                    if let Err(e) = ep.set_master_mute(mute) {
+                        crate::log_warn!(
+                            "apply_preset: failed to set mute for '{}': {e}",
+                            ep.friendly_name
+                        );
+                    }
                 }
             }
 
@@ -267,12 +283,18 @@ impl<'a> PresetEngine<'a> {
                                             orig_swd,
                                         ));
                                     }
-                                    app_policy.set_app_endpoint(
+                                    if let Err(e) = app_policy.set_app_endpoint(
                                         s.pid,
                                         route.flow,
                                         role,
                                         &target_ep.id,
-                                    )?;
+                                    ) {
+                                        crate::log_warn!(
+                                            "apply_preset: failed to route pid={} to '{}': {e}",
+                                            s.pid,
+                                            target_ep.friendly_name
+                                        );
+                                    }
                                 }
                             }
                         }

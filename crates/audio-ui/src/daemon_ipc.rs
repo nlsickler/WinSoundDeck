@@ -14,6 +14,12 @@ pub fn ipc_call(req: IpcRequest) -> Result<IpcResponse, String> {
     }
 }
 
+pub async fn ipc_call_async(req: IpcRequest) -> Result<IpcResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || ipc_call(req))
+        .await
+        .map_err(|e| format!("IPC task failed: {e}"))?
+}
+
 pub fn daemon_launch_command(current_exe: Option<&Path>) -> (PathBuf, &'static [&'static str]) {
     #[cfg(feature = "portable")]
     {

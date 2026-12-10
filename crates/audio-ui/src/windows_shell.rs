@@ -35,24 +35,28 @@ pub fn format_startup_command(exe_path: &Path) -> String {
 }
 
 #[tauri::command]
-pub fn remove_windows_endpoint(endpoint_id: String) -> Result<(), String> {
-    let instance_id = pnp_instance_id_for_endpoint(&endpoint_id)?;
-    let script = format!(
-        "$p = Start-Process -FilePath 'pnputil.exe' -ArgumentList @('/remove-device', '{instance_id}') -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
-    );
-    let status = Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("Failed to launch elevated pnputil: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "pnputil /remove-device exited with status {}",
-            status.code().unwrap_or(-1)
-        ));
-    }
-    ipc_call(IpcRequest::ForgetEndpoint { endpoint_id })?;
-    Ok(())
+pub async fn remove_windows_endpoint(endpoint_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let instance_id = pnp_instance_id_for_endpoint(&endpoint_id)?;
+        let script = format!(
+            "$p = Start-Process -FilePath 'pnputil.exe' -ArgumentList @('/remove-device', '{instance_id}') -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
+        );
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("Failed to launch elevated pnputil: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "pnputil /remove-device exited with status {}",
+                status.code().unwrap_or(-1)
+            ));
+        }
+        ipc_call(IpcRequest::ForgetEndpoint { endpoint_id })?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[tauri::command]

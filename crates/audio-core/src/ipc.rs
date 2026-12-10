@@ -1,23 +1,34 @@
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF,
+    ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+};
 use windows::Win32::System::Console::{
     SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
 };
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
+use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
 use crate::{DataFlow, DeviceRole};
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\winsounddeck-daemon";
+pub const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -217,38 +228,237 @@ pub fn install_ctrl_c_daemon_shutdown() {
     let _ = unsafe { SetConsoleCtrlHandler(Some(handler), true) };
 }
 
-/// Sends a single line-delimited JSON request over a Windows Named Pipe and awaits the response.
+/// Sends a single line-delimited JSON request over a Windows Named Pipe and awaits the response
+/// up to `DEFAULT_IPC_TIMEOUT`.
 pub fn send_ipc_request(pipe_name: &str, req: &IpcRequest) -> std::io::Result<IpcResponse> {
-    let mut file = open_pipe_with_retry(pipe_name)?;
+    send_ipc_request_with_timeout(pipe_name, req, DEFAULT_IPC_TIMEOUT)
+}
+
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: `self.0` is a valid, owned Win32 handle not yet closed.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// Sends a single line-delimited JSON request over a Windows Named Pipe with an explicit timeout.
+pub fn send_ipc_request_with_timeout(
+    pipe_name: &str,
+    req: &IpcRequest,
+    timeout: Duration,
+) -> std::io::Result<IpcResponse> {
+    let deadline = Instant::now() + timeout;
+    let pipe = open_pipe_with_retry(pipe_name, deadline)?;
+    // SAFETY: Creating a manual-reset, initially non-signaled Win32 event.
+    let event_raw = unsafe { CreateEventW(None, true, false, None) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+    let event = OwnedHandle(event_raw);
+
     let mut line = serde_json::to_string(req)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     line.push('\n');
-    file.write_all(line.as_bytes())?;
-    file.flush()?;
 
-    let mut reader = BufReader::new(file);
-    let mut resp_line = String::new();
-    reader.read_line(&mut resp_line)?;
+    write_all_overlapped(pipe.0, event.0, line.as_bytes(), deadline)?;
+    let resp_line = read_line_overlapped(pipe.0, event.0, deadline)?;
+
     serde_json::from_str(&resp_line)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-fn open_pipe_with_retry(pipe_name: &str) -> std::io::Result<std::fs::File> {
+fn open_pipe_with_retry(pipe_name: &str, deadline: Instant) -> std::io::Result<OwnedHandle> {
     const MAX_ATTEMPTS: usize = 20;
+    let wide_name = HSTRING::from(pipe_name);
     for attempt in 0..MAX_ATTEMPTS {
-        match OpenOptions::new().read(true).write(true).open(pipe_name) {
-            Ok(file) => return Ok(file),
+        // SAFETY: `wide_name` is a valid null-terminated UTF-16 string.
+        let res = unsafe {
+            CreateFileW(
+                &wide_name,
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                None,
+            )
+        };
+        match res {
+            Ok(handle) => return Ok(OwnedHandle(handle)),
             Err(e)
                 if attempt + 1 < MAX_ATTEMPTS
-                    && (e.kind() == std::io::ErrorKind::NotFound
-                        || e.raw_os_error() == Some(231)) =>
+                    && Instant::now() < deadline
+                    && (e.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+                        || e.code() == ERROR_PIPE_BUSY.to_hresult()) =>
             {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                let sleep_for = Duration::from_millis(5)
+                    .min(deadline.saturating_duration_since(Instant::now()));
+                if !sleep_for.is_zero() {
+                    std::thread::sleep(sleep_for);
+                }
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
         }
     }
-    unreachable!()
+    Err(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "Timed out opening named pipe",
+    ))
+}
+
+fn wait_overlapped(
+    pipe: HANDLE,
+    event: HANDLE,
+    overlapped: &OVERLAPPED,
+    deadline: Instant,
+) -> std::io::Result<u32> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        // SAFETY: `pipe` and `overlapped` are valid for the pending I/O operation.
+        unsafe {
+            let _ = CancelIoEx(pipe, Some(overlapped));
+            let mut dummy = 0u32;
+            let _ = GetOverlappedResult(pipe, overlapped, &mut dummy, true);
+        }
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "IPC operation timed out",
+        ));
+    }
+    let timeout_ms = remaining.as_millis().min(u32::MAX as u128) as u32;
+    // SAFETY: `event` is a valid Win32 event handle.
+    let wait = unsafe { WaitForSingleObject(event, timeout_ms) };
+    if wait == WAIT_OBJECT_0 {
+        let mut transferred = 0u32;
+        // SAFETY: I/O completed; `overlapped` remains valid until `GetOverlappedResult` returns.
+        unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, false) }
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        return Ok(transferred);
+    }
+    // SAFETY: Cancel pending I/O before `overlapped` goes out of scope.
+    unsafe {
+        let _ = CancelIoEx(pipe, Some(overlapped));
+        let mut dummy = 0u32;
+        let _ = GetOverlappedResult(pipe, overlapped, &mut dummy, true);
+    }
+    if wait == WAIT_TIMEOUT {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "IPC operation timed out",
+        ))
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+fn write_all_overlapped(
+    pipe: HANDLE,
+    event: HANDLE,
+    mut data: &[u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    while !data.is_empty() {
+        // SAFETY: `event` is a valid manual-reset event handle.
+        unsafe { ResetEvent(event) }
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        let mut overlapped = OVERLAPPED {
+            hEvent: event,
+            ..Default::default()
+        };
+        let mut written = 0u32;
+        // SAFETY: `pipe` is an overlapped handle and `overlapped` outlives the I/O call.
+        let res = unsafe { WriteFile(pipe, Some(data), Some(&mut written), Some(&mut overlapped)) };
+        let n = match res {
+            Ok(()) => {
+                let mut transferred = 0u32;
+                // SAFETY: `WriteFile` completed synchronously; fetch transferred count.
+                unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, false) }
+                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+                transferred as usize
+            }
+            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+                wait_overlapped(pipe, event, &overlapped, deadline)? as usize
+            }
+            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
+        };
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "Failed to write IPC request",
+            ));
+        }
+        data = &data[n..];
+    }
+    Ok(())
+}
+
+fn read_line_overlapped(
+    pipe: HANDLE,
+    event: HANDLE,
+    deadline: Instant,
+) -> std::io::Result<String> {
+    let mut bytes = Vec::with_capacity(256);
+    let mut chunk = [0u8; 4096];
+    loop {
+        // SAFETY: `event` is a valid manual-reset event handle.
+        unsafe { ResetEvent(event) }
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        let mut overlapped = OVERLAPPED {
+            hEvent: event,
+            ..Default::default()
+        };
+        let mut read_count = 0u32;
+        // SAFETY: `pipe` is an overlapped handle and `chunk` + `overlapped` outlive the I/O call.
+        let res = unsafe {
+            ReadFile(
+                pipe,
+                Some(&mut chunk),
+                Some(&mut read_count),
+                Some(&mut overlapped),
+            )
+        };
+        let n = match res {
+            Ok(()) => {
+                let mut transferred = 0u32;
+                // SAFETY: `ReadFile` completed synchronously; fetch transferred count.
+                unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, false) }
+                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+                transferred as usize
+            }
+            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+                match wait_overlapped(pipe, event, &overlapped, deadline) {
+                    Ok(n) => n as usize,
+                    Err(io_err)
+                        if io_err.raw_os_error() == Some(ERROR_BROKEN_PIPE.0 as i32)
+                            || io_err.raw_os_error() == Some(ERROR_HANDLE_EOF.0 as i32) =>
+                    {
+                        0
+                    }
+                    Err(io_err) => return Err(io_err),
+                }
+            }
+            Err(e)
+                if e.code() == ERROR_BROKEN_PIPE.to_hresult()
+                    || e.code() == ERROR_HANDLE_EOF.to_hresult() =>
+            {
+                0
+            }
+            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
+        };
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        if bytes.contains(&b'\n') {
+            break;
+        }
+    }
+    String::from_utf8(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// Blocking Windows Named Pipe server that processes one line-delimited JSON request per connection.
@@ -380,5 +590,93 @@ mod tests {
             }
             other => panic!("unexpected response: {other:?}"),
         }
+    }
+
+    #[test]
+    fn send_ipc_request_with_timeout_returns_timed_out_when_server_stalls() {
+        let pipe_name = format!(
+            r"\\.\pipe\winsounddeck-test-timeout-{}",
+            std::process::id()
+        );
+        let wide_name = HSTRING::from(pipe_name.as_str());
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let handle = unsafe {
+                CreateNamedPipeW(
+                    &wide_name,
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    1,
+                    4096,
+                    4096,
+                    0,
+                    None,
+                )
+            };
+            assert_ne!(handle, INVALID_HANDLE_VALUE);
+            let _ = ready_tx.send(());
+            let _ = unsafe { ConnectNamedPipe(handle, None) };
+            let file = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
+            let mut reader = BufReader::new(&file);
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line);
+            // Hold the pipe open without writing a response until the client times out.
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
+            unsafe {
+                let _ = DisconnectNamedPipe(handle);
+            }
+            drop(file);
+        });
+
+        ready_rx.recv().expect("server ready");
+        let start = std::time::Instant::now();
+        let err = send_ipc_request_with_timeout(
+            &pipe_name,
+            &IpcRequest::Ping,
+            Duration::from_millis(150),
+        )
+        .expect_err("stalled server must time out");
+        let elapsed = start.elapsed();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(elapsed < Duration::from_secs(2), "elapsed: {elapsed:?}");
+        let _ = done_tx.send(());
+        server.join().expect("server join");
+    }
+
+    #[test]
+    fn send_ipc_request_with_timeout_succeeds_on_responsive_server() {
+        let pipe_name = format!(
+            r"\\.\pipe\winsounddeck-test-ok-{}",
+            std::process::id()
+        );
+        let server_pipe = pipe_name.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            serve_named_pipe(&server_pipe, |req| match req {
+                IpcRequest::Ping => (IpcResponse::Pong, true),
+                other => (
+                    IpcResponse::Error {
+                        message: format!("unexpected: {other:?}"),
+                    },
+                    true,
+                ),
+            })
+            .expect("serve_named_pipe");
+        });
+
+        ready_rx.recv().expect("server ready");
+        let resp = send_ipc_request_with_timeout(
+            &pipe_name,
+            &IpcRequest::Ping,
+            Duration::from_secs(2),
+        )
+        .expect("ping should succeed");
+        server.join().expect("server join");
+
+        assert!(matches!(resp, IpcResponse::Pong));
     }
 }
