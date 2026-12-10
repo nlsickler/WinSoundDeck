@@ -272,9 +272,10 @@ pub fn send_ipc_request_with_timeout(
 }
 
 fn open_pipe_with_retry(pipe_name: &str, deadline: Instant) -> std::io::Result<OwnedHandle> {
-    const MAX_ATTEMPTS: usize = 20;
+    const MAX_NOT_FOUND_ATTEMPTS: usize = 20;
     let wide_name = HSTRING::from(pipe_name);
-    for attempt in 0..MAX_ATTEMPTS {
+    let mut not_found_attempts = 0usize;
+    loop {
         // SAFETY: `wide_name` is a valid null-terminated UTF-16 string.
         let res = unsafe {
             CreateFileW(
@@ -289,12 +290,23 @@ fn open_pipe_with_retry(pipe_name: &str, deadline: Instant) -> std::io::Result<O
         };
         match res {
             Ok(handle) => return Ok(OwnedHandle(handle)),
+            Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() && Instant::now() < deadline => {
+                let sleep_for = Duration::from_millis(5)
+                    .min(deadline.saturating_duration_since(Instant::now()));
+                if sleep_for.is_zero() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "Timed out waiting for busy named pipe",
+                    ));
+                }
+                std::thread::sleep(sleep_for);
+            }
             Err(e)
-                if attempt + 1 < MAX_ATTEMPTS
-                    && Instant::now() < deadline
-                    && (e.code() == ERROR_FILE_NOT_FOUND.to_hresult()
-                        || e.code() == ERROR_PIPE_BUSY.to_hresult()) =>
+                if e.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+                    && not_found_attempts + 1 < MAX_NOT_FOUND_ATTEMPTS
+                    && Instant::now() < deadline =>
             {
+                not_found_attempts += 1;
                 let sleep_for = Duration::from_millis(5)
                     .min(deadline.saturating_duration_since(Instant::now()));
                 if !sleep_for.is_zero() {
@@ -304,10 +316,6 @@ fn open_pipe_with_retry(pipe_name: &str, deadline: Instant) -> std::io::Result<O
             Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
         }
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::TimedOut,
-        "Timed out opening named pipe",
-    ))
 }
 
 fn wait_overlapped(
@@ -678,5 +686,54 @@ mod tests {
         server.join().expect("server join");
 
         assert!(matches!(resp, IpcResponse::Pong));
+    }
+
+    #[test]
+    fn send_ipc_request_with_timeout_retries_pipe_busy_past_100ms() {
+        let pipe_name = format!(
+            r"\\.\pipe\winsounddeck-test-busy-{}",
+            std::process::id()
+        );
+        let server_pipe = pipe_name.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            let mut count = 0usize;
+            serve_named_pipe(&server_pipe, |req| {
+                count += 1;
+                if count == 1 {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                match req {
+                    IpcRequest::Ping => (IpcResponse::Pong, count >= 2),
+                    other => (
+                        IpcResponse::Error {
+                            message: format!("unexpected: {other:?}"),
+                        },
+                        true,
+                    ),
+                }
+            })
+            .expect("serve_named_pipe");
+        });
+
+        ready_rx.recv().expect("server ready");
+        let pipe_c1 = pipe_name.clone();
+        let c1 = std::thread::spawn(move || {
+            send_ipc_request_with_timeout(&pipe_c1, &IpcRequest::Ping, Duration::from_secs(2))
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let r2 = send_ipc_request_with_timeout(
+            &pipe_name,
+            &IpcRequest::Ping,
+            Duration::from_secs(2),
+        )
+        .expect("second client should wait out pipe busy and succeed");
+        let r1 = c1.join().expect("c1 join").expect("first client succeeds");
+        server.join().expect("server join");
+
+        assert!(matches!(r1, IpcResponse::Pong));
+        assert!(matches!(r2, IpcResponse::Pong));
     }
 }

@@ -1,6 +1,9 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use audio_core::ipc::{IpcRequest, IpcResponse, PresetSummary};
+use audio_core::ipc::{
+    send_ipc_request_with_timeout, IpcRequest, IpcResponse, PresetSummary, DEFAULT_PIPE_NAME,
+};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager};
@@ -90,9 +93,17 @@ pub fn setup_tray(app: &mut App, win_state: Arc<Mutex<Option<WindowState>>>) -> 
                             save_window_state(&window_state_path(), &st);
                         }
                     }
+                    let _ = win.hide();
                 }
-                let _ = ipc_call(IpcRequest::Shutdown);
-                app.exit(0);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let _ = send_ipc_request_with_timeout(
+                        DEFAULT_PIPE_NAME,
+                        &IpcRequest::Shutdown,
+                        Duration::from_millis(500),
+                    );
+                    handle.exit(0);
+                });
             } else if let Some(preset_id) = id.strip_prefix("preset:") {
                 let preset_id = preset_id.to_string();
                 let handle = app.clone();

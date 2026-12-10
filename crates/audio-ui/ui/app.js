@@ -144,8 +144,15 @@ function ensureAppIcons(sessions) {
     });
 }
 
+let refreshInFlight = false;
+let refreshQueued = false;
 async function refreshAll(force = false) {
   if (!force && isUserInteracting()) return;
+  if (refreshInFlight) {
+    if (force) refreshQueued = true;
+    return;
+  }
+  refreshInFlight = true;
   const badge = document.getElementById("daemon-badge");
   try {
     const [status, presetData] = await Promise.all([
@@ -195,6 +202,12 @@ async function refreshAll(force = false) {
     badge.title = "Daemon Offline";
     badge.className = "badge badge-offline";
     console.error("IPC error:", err);
+  } finally {
+    refreshInFlight = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      refreshAll(true);
+    }
   }
 }
 

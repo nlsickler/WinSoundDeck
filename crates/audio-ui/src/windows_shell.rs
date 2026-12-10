@@ -79,8 +79,7 @@ pub fn open_sound_properties(endpoint_id: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn get_launch_at_login() -> Result<bool, String> {
+fn query_launch_at_login_sync() -> Result<bool, String> {
     let output = Command::new("reg.exe")
         .args(["query", RUN_REG_KEY, "/v", RUN_REG_VALUE])
         .creation_flags(CREATE_NO_WINDOW)
@@ -90,40 +89,51 @@ pub fn get_launch_at_login() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
-    if enabled {
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
-        let cmd = format_startup_command(&exe);
-        let status = Command::new("reg.exe")
-            .args([
-                "add",
-                RUN_REG_KEY,
-                "/v",
-                RUN_REG_VALUE,
-                "/t",
-                "REG_SZ",
-                "/d",
-                &cmd,
-                "/f",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("Failed to update Windows startup registry: {e}"))?;
-        if !status.success() {
-            return Err("Failed to enable Launch at Windows login".to_string());
+pub async fn get_launch_at_login() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(query_launch_at_login_sync)
+        .await
+        .map_err(|e| format!("Task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
+            let cmd = format_startup_command(&exe);
+            let status = Command::new("reg.exe")
+                .args([
+                    "add",
+                    RUN_REG_KEY,
+                    "/v",
+                    RUN_REG_VALUE,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &cmd,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to update Windows startup registry: {e}"))?;
+            if !status.success() {
+                return Err("Failed to enable Launch at Windows login".to_string());
+            }
+        } else {
+            let status = Command::new("reg.exe")
+                .args(["delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to update Windows startup registry: {e}"))?;
+            if !status.success() && query_launch_at_login_sync().unwrap_or(false) {
+                return Err("Failed to disable Launch at Windows login".to_string());
+            }
         }
-    } else {
-        let status = Command::new("reg.exe")
-            .args(["delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|e| format!("Failed to update Windows startup registry: {e}"))?;
-        if !status.success() && get_launch_at_login().unwrap_or(false) {
-            return Err("Failed to disable Launch at Windows login".to_string());
-        }
-    }
-    Ok(enabled)
+        Ok(enabled)
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[cfg(test)]
