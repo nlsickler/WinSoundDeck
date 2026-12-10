@@ -20,13 +20,13 @@ pub struct PresetsList {
 pub struct AppIconCache(Arc<Mutex<HashMap<String, Option<String>>>>);
 
 async fn ipc_and_refresh_tray(app: AppHandle, req: IpcRequest) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ipc_call(req))
+        .await
+        .map_err(|e| format!("IPC task failed: {e}"))??;
     tauri::async_runtime::spawn_blocking(move || {
-        ipc_call(req)?;
         refresh_tray_menu(&app);
-        Ok(())
-    })
-    .await
-    .map_err(|e| format!("IPC task failed: {e}"))?
+    });
+    Ok(())
 }
 
 #[tauri::command]

@@ -116,6 +116,34 @@ body {
   color: #fff;
 }
 
+.preset-pill.applying {
+  border-color: var(--accent);
+  opacity: 0.85;
+}
+
+.preset-pill.applying .preset-apply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: wait;
+}
+
+.preset-pill.applying .preset-apply-btn::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: preset-spin 0.65s linear infinite;
+}
+
+@keyframes preset-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .btn-danger {
   background: rgba(239, 68, 68, 0.16);
   border-color: var(--danger);

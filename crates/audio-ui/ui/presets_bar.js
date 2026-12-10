@@ -7,6 +7,7 @@ let currentActivePresetName = null;
 let currentPresets = [];
 let pendingConfirm = null; // "overwrite" | "delete" | null
 let refreshHandler = null;
+let applyingPresetId = null;
 
 function reorderPresetAt(index, delta) {
   const target = index + delta;
@@ -255,12 +256,23 @@ export function renderPresets({ active_preset_id, presets }, onRefresh) {
       pill.append(applyBtn);
 
       applyBtn.onclick = async () => {
-        if (pill.classList.contains("active")) {
-          await invoke("clear_active_preset");
-        } else {
-          await invoke("apply_preset", { id: pill.dataset.presetId });
+        if (applyingPresetId !== null) return;
+        const id = pill.dataset.presetId;
+        applyingPresetId = id;
+        pill.classList.add("applying");
+        try {
+          if (pill.classList.contains("active")) {
+            await invoke("clear_active_preset");
+          } else {
+            await invoke("apply_preset", { id });
+          }
+          await onRefresh(true);
+        } catch (err) {
+          console.error("apply_preset error:", err);
+        } finally {
+          applyingPresetId = null;
+          pill.classList.remove("applying");
         }
-        await onRefresh(true);
       };
 
       pill.oncontextmenu = (e) => {
@@ -316,6 +328,7 @@ export function renderPresets({ active_preset_id, presets }, onRefresh) {
       pill.dataset.presetId = p.id;
       const isActive = p.id === active_preset_id;
       pill.classList.toggle("active", isActive);
+      pill.classList.toggle("applying", applyingPresetId === p.id);
       const applyBtn = pill.querySelector(".preset-apply-btn");
       applyBtn.textContent = p.name;
       applyBtn.title = isActive
