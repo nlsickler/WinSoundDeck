@@ -229,9 +229,10 @@ pub fn handle_request(
             app_key,
             target_endpoint_id,
         } => {
+            let mut removed = None;
             if let Ok(mut guard) = state.lock() {
                 if pid > 0 {
-                    guard.loopbacks.remove(pid, &target_endpoint_id);
+                    removed = guard.loopbacks.remove(pid, &target_endpoint_id);
                 }
                 let path = guard.app_settings_path.clone();
                 guard
@@ -241,6 +242,7 @@ pub fn handle_request(
                             .retain(|o| o.endpoint_id != target_endpoint_id);
                     });
             }
+            drop(removed);
             (IpcResponse::Ok, false)
         }
         IpcRequest::SetAppOutputVolume {

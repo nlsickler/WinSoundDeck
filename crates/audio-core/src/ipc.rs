@@ -1,7 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -469,6 +471,72 @@ fn read_line_overlapped(
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+fn handle_pipe_connection<F>(handle: HANDLE, mut handler: F) -> bool
+where
+    F: FnMut(IpcRequest) -> (IpcResponse, bool),
+{
+    // SAFETY: `handle` is an open, connected Named Pipe handle owned by this call.
+    let mut file = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
+    let mut reader = BufReader::new(&file);
+    let mut line = String::new();
+    let should_exit = match reader.read_line(&mut line) {
+        Ok(0) => false,
+        Ok(_) => {
+            let (resp, exit) = match serde_json::from_str::<IpcRequest>(&line) {
+                Ok(req) => handler(req),
+                Err(e) => (
+                    IpcResponse::Error {
+                        message: format!("Invalid request JSON: {e}"),
+                    },
+                    false,
+                ),
+            };
+            if let Ok(mut out) = serde_json::to_string(&resp) {
+                out.push('\n');
+                let _ = file.write_all(out.as_bytes());
+                let _ = file.flush();
+            }
+            exit
+        }
+        Err(_) => false,
+    };
+
+    unsafe {
+        let _ = FlushFileBuffers(handle);
+        let _ = DisconnectNamedPipe(handle);
+    }
+    drop(file);
+    should_exit
+}
+
+fn create_and_accept_pipe(wide_name: &HSTRING) -> std::io::Result<HANDLE> {
+    let handle = unsafe {
+        CreateNamedPipeW(
+            wide_name,
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            65536,
+            65536,
+            0,
+            None,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let connected = unsafe { ConnectNamedPipe(handle, None) };
+    if let Err(err) = connected {
+        let last = unsafe { GetLastError() };
+        if last != ERROR_PIPE_CONNECTED {
+            let _ = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
+            return Err(std::io::Error::from_raw_os_error(err.code().0));
+        }
+    }
+    Ok(handle)
+}
+
 /// Blocking Windows Named Pipe server that processes one line-delimited JSON request per connection.
 pub fn serve_named_pipe<F>(pipe_name: &str, mut handler: F) -> std::io::Result<()>
 where
@@ -476,68 +544,124 @@ where
 {
     let wide_name = HSTRING::from(pipe_name);
     loop {
-        let handle = unsafe {
-            CreateNamedPipeW(
-                &wide_name,
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                PIPE_UNLIMITED_INSTANCES,
-                65536,
-                65536,
-                0,
-                None,
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(std::io::Error::last_os_error());
-        }
-
-        let connected = unsafe { ConnectNamedPipe(handle, None) };
-        if let Err(err) = connected {
-            let last = unsafe { GetLastError() };
-            if last != ERROR_PIPE_CONNECTED {
-                let _ = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
-                return Err(std::io::Error::from_raw_os_error(err.code().0));
-            }
-        }
-
-        // SAFETY: `handle` is an open, connected Named Pipe handle owned by this iteration.
-        let mut file = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
-        let mut reader = BufReader::new(&file);
-        let mut line = String::new();
-        let should_exit = match reader.read_line(&mut line) {
-            Ok(0) => false,
-            Ok(_) => {
-                let (resp, exit) = match serde_json::from_str::<IpcRequest>(&line) {
-                    Ok(req) => handler(req),
-                    Err(e) => (
-                        IpcResponse::Error {
-                            message: format!("Invalid request JSON: {e}"),
-                        },
-                        false,
-                    ),
-                };
-                if let Ok(mut out) = serde_json::to_string(&resp) {
-                    out.push('\n');
-                    let _ = file.write_all(out.as_bytes());
-                    let _ = file.flush();
-                }
-                exit
-            }
-            Err(_) => false,
-        };
-
-        unsafe {
-            let _ = FlushFileBuffers(handle);
-            let _ = DisconnectNamedPipe(handle);
-        }
-        drop(file);
-
-        if should_exit {
+        let handle = create_and_accept_pipe(&wide_name)?;
+        if handle_pipe_connection(handle, &mut handler) {
             break;
         }
     }
     Ok(())
+}
+
+/// Concurrent Windows Named Pipe server backed by a fixed worker pool.
+///
+/// Each worker thread calls `init_worker()` once at startup (e.g. to initialize COM and
+/// `AudioEnumerator` on its thread) and handles connections concurrently so slow requests
+/// do not stall lightweight polling like `GetPeaks` or `GetStatus`.
+pub fn serve_named_pipe_concurrent<W, Init, F>(
+    pipe_name: &str,
+    workers: usize,
+    init_worker: Init,
+    handler: F,
+) -> std::io::Result<()>
+where
+    Init: Fn() -> std::io::Result<W> + Send + Sync + 'static,
+    F: Fn(&W, IpcRequest) -> (IpcResponse, bool) + Send + Sync + 'static,
+    W: 'static,
+{
+    let worker_count = workers.max(1);
+    let queue = Arc::new((Mutex::new(VecDeque::<usize>::new()), Condvar::new()));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let init_worker = Arc::new(init_worker);
+    let handler = Arc::new(handler);
+    let pipe_name_owned = pipe_name.to_string();
+
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let queue_w = Arc::clone(&queue);
+        let shutdown_w = Arc::clone(&shutdown);
+        let init_w = Arc::clone(&init_worker);
+        let handler_w = Arc::clone(&handler);
+        let wake_pipe = pipe_name_owned.clone();
+        handles.push(std::thread::spawn(move || -> std::io::Result<()> {
+            let ctx = init_w()?;
+            let (lock, cvar) = &*queue_w;
+            loop {
+                let raw_handle = {
+                    let mut q = lock.lock().expect("pipe queue lock");
+                    while q.is_empty() && !shutdown_w.load(Ordering::Acquire) {
+                        q = cvar.wait(q).expect("pipe queue cvar");
+                    }
+                    if let Some(h) = q.pop_front() {
+                        h
+                    } else if shutdown_w.load(Ordering::Acquire) {
+                        break;
+                    } else {
+                        continue;
+                    }
+                };
+                let handle = HANDLE(raw_handle as *mut std::ffi::c_void);
+                let should_exit = handle_pipe_connection(handle, |req| handler_w(&ctx, req));
+                if should_exit {
+                    shutdown_w.store(true, Ordering::Release);
+                    cvar.notify_all();
+                    // Wake the accept loop if it is blocked in `ConnectNamedPipe`.
+                    let wide = HSTRING::from(wake_pipe.as_str());
+                    if let Ok(dummy) = unsafe {
+                        CreateFileW(
+                            &wide,
+                            GENERIC_READ.0 | GENERIC_WRITE.0,
+                            FILE_SHARE_NONE,
+                            None,
+                            OPEN_EXISTING,
+                            Default::default(),
+                            None,
+                        )
+                    } {
+                        let _ = OwnedHandle(dummy);
+                    }
+                    break;
+                }
+            }
+            Ok(())
+        }));
+    }
+
+    let wide_name = HSTRING::from(pipe_name);
+    let mut accept_err = None;
+    loop {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        match create_and_accept_pipe(&wide_name) {
+            Ok(handle) => {
+                if shutdown.load(Ordering::Acquire) {
+                    unsafe {
+                        let _ = DisconnectNamedPipe(handle);
+                        let _ = CloseHandle(handle);
+                    }
+                    break;
+                }
+                let (lock, cvar) = &*queue;
+                lock.lock().expect("pipe queue lock").push_back(handle.0 as usize);
+                cvar.notify_one();
+            }
+            Err(e) => {
+                accept_err = Some(e);
+                break;
+            }
+        }
+    }
+
+    shutdown.store(true, Ordering::Release);
+    queue.1.notify_all();
+    for h in handles {
+        let _ = h.join();
+    }
+
+    match accept_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -735,5 +859,78 @@ mod tests {
 
         assert!(matches!(r1, IpcResponse::Pong));
         assert!(matches!(r2, IpcResponse::Pong));
+    }
+
+    #[test]
+    fn serve_named_pipe_concurrent_does_not_block_fast_requests_behind_slow_request() {
+        let pipe_name = format!(
+            r"\\.\pipe\winsounddeck-test-concurrent-{}",
+            std::process::id()
+        );
+        let server_pipe = pipe_name.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (slow_started_tx, slow_started_rx) = std::sync::mpsc::channel();
+
+        let server = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            serve_named_pipe_concurrent(
+                &server_pipe,
+                2,
+                || Ok(()),
+                move |_, req| match req {
+                    IpcRequest::GetStatus => {
+                        let _ = slow_started_tx.send(());
+                        std::thread::sleep(Duration::from_millis(250));
+                        (IpcResponse::Ok, false)
+                    }
+                    IpcRequest::Ping => (IpcResponse::Pong, false),
+                    IpcRequest::Shutdown => (IpcResponse::Ok, true),
+                    other => (
+                        IpcResponse::Error {
+                            message: format!("unexpected: {other:?}"),
+                        },
+                        false,
+                    ),
+                },
+            )
+            .expect("serve_named_pipe_concurrent");
+        });
+
+        ready_rx.recv().expect("server ready");
+        let pipe_slow = pipe_name.clone();
+        let slow_client = std::thread::spawn(move || {
+            send_ipc_request_with_timeout(
+                &pipe_slow,
+                &IpcRequest::GetStatus,
+                Duration::from_secs(2),
+            )
+        });
+
+        slow_started_rx.recv().expect("slow request started");
+        let fast_start = Instant::now();
+        let fast_resp = send_ipc_request_with_timeout(
+            &pipe_name,
+            &IpcRequest::Ping,
+            Duration::from_secs(2),
+        )
+        .expect("fast ping should succeed while slow request is running");
+        let fast_elapsed = fast_start.elapsed();
+        assert!(matches!(fast_resp, IpcResponse::Pong));
+        assert!(
+            fast_elapsed < Duration::from_millis(150),
+            "fast request was blocked by slow request: {fast_elapsed:?}"
+        );
+
+        let slow_resp = slow_client.join().expect("slow client join").expect("slow ok");
+        assert!(matches!(slow_resp, IpcResponse::Ok));
+
+        let shutdown_resp = send_ipc_request_with_timeout(
+            &pipe_name,
+            &IpcRequest::Shutdown,
+            Duration::from_secs(2),
+        )
+        .expect("shutdown ok");
+        assert!(matches!(shutdown_resp, IpcResponse::Ok));
+        server.join().expect("server join");
     }
 }

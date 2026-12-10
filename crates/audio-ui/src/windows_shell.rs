@@ -60,23 +60,31 @@ pub async fn remove_windows_endpoint(endpoint_id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn open_bluetooth_settings() -> Result<(), String> {
-    Command::new("explorer.exe")
-        .arg("ms-settings:bluetooth")
-        .spawn()
-        .map_err(|e| format!("Failed to open Bluetooth settings: {e}"))?;
-    Ok(())
+pub async fn open_bluetooth_settings() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        Command::new("explorer.exe")
+            .arg("ms-settings:bluetooth")
+            .spawn()
+            .map_err(|e| format!("Failed to open Bluetooth settings: {e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn open_sound_properties(endpoint_id: String) -> Result<(), String> {
-    let uri = sound_properties_uri_for_endpoint(&endpoint_id)?;
-    Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", &format!("Start-Process '{uri}'")])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("Failed to open Windows Sound Properties: {e}"))?;
-    Ok(())
+pub async fn open_sound_properties(endpoint_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let uri = sound_properties_uri_for_endpoint(&endpoint_id)?;
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &format!("Start-Process '{uri}'")])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open Windows Sound Properties: {e}"))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 fn query_launch_at_login_sync() -> Result<bool, String> {

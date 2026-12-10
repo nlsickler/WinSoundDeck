@@ -106,9 +106,11 @@ pub fn spawn_event_watcher(state: Arc<Mutex<DaemonState>>) -> thread::JoinHandle
                 _session_guards.clear();
                 _session_guards = arm_session_watchers(&enumerator, &tx);
                 if let Ok(eps) = enumerator.list_active_endpoints(DataFlow::Render) {
-                    if let Ok(mut guard) = state.lock() {
-                        guard.loopbacks.prune_disconnected(&eps);
-                    }
+                    let removed = state
+                        .lock()
+                        .ok()
+                        .map(|mut guard| guard.loopbacks.prune_disconnected(&eps));
+                    drop(removed);
                 }
                 if let Some(preset) = active_preset(&state) {
                     let _ = PresetEngine::new(&enumerator).apply_preset(&preset);

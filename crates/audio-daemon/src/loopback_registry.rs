@@ -26,8 +26,8 @@ impl LoopbackRegistry {
         Self::default()
     }
 
-    pub fn clear(&mut self) {
-        self.entries.clear();
+    pub fn take_all(&mut self) -> Vec<ActiveLoopback> {
+        std::mem::take(&mut self.entries).into_values().collect()
     }
 
     pub fn contains(&self, pid: u32, endpoint_id: &str) -> bool {
@@ -93,9 +93,20 @@ impl LoopbackRegistry {
         }
     }
 
-    pub fn prune_disconnected(&mut self, connected_endpoints: &[AudioEndpoint]) {
-        self.entries
-            .retain(|(_, ep_id), _| connected_endpoints.iter().any(|e| e.id == *ep_id));
+    pub fn prune_disconnected(
+        &mut self,
+        connected_endpoints: &[AudioEndpoint],
+    ) -> Vec<ActiveLoopback> {
+        let mut removed = Vec::new();
+        let prev = std::mem::take(&mut self.entries);
+        for (k, v) in prev {
+            if connected_endpoints.iter().any(|e| e.id == k.1) {
+                self.entries.insert(k, v);
+            } else {
+                removed.push(v);
+            }
+        }
+        removed
     }
 
     pub fn has_audible_for_pid(

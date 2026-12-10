@@ -159,7 +159,7 @@ pub(super) fn handle_apply_preset(
                 }
             }
         }
-        guard.loopbacks.clear();
+        let old_loopbacks = guard.loopbacks.take_all();
         for rule in &preset.app_loopbacks {
             let needle = rule.executable_name.to_lowercase();
             let Some(target_ep) = eps.iter().find(|e| e.id == rule.target_endpoint_id) else {
@@ -197,6 +197,8 @@ pub(super) fn handle_apply_preset(
                 }
             }
         }
+        drop(guard);
+        drop(old_loopbacks);
     }
 
     log_info!("ApplyPreset(id={id}) applied");

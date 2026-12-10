@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use app_settings::AppSettingsStore;
-use audio_core::ipc::{serve_named_pipe, DEFAULT_PIPE_NAME};
+use audio_core::ipc::{serve_named_pipe_concurrent, DEFAULT_PIPE_NAME};
 use audio_core::{
     log_error, log_info, AudioEnumerator, ComGuard, DataFlow, DeviceRole, PresetConfig,
     PresetEngine, SingleInstanceGuard,
@@ -135,7 +135,18 @@ pub fn run_daemon() {
     }));
     let watcher = spawn_event_watcher(Arc::clone(&state));
 
-    if let Err(err) = serve_named_pipe(&pipe_name, |req| handle_request(&enumerator, &state, req)) {
+    let state_for_pipe = Arc::clone(&state);
+    if let Err(err) = serve_named_pipe_concurrent(
+        &pipe_name,
+        4,
+        || {
+            let com = ComGuard::new().map_err(|e| std::io::Error::other(e.to_string()))?;
+            let enumerator =
+                AudioEnumerator::new().map_err(|e| std::io::Error::other(e.to_string()))?;
+            Ok((com, enumerator))
+        },
+        move |(_com, worker_enum), req| handle_request(worker_enum, &state_for_pipe, req),
+    ) {
         log_error!("Named pipe server error: {err}");
     }
 
