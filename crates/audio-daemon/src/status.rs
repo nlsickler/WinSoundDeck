@@ -54,12 +54,9 @@ pub fn build_daemon_status(
     status.include_disconnected = state.app_settings.include_disconnected;
 
     merge_known_offline_endpoints(&mut status.endpoints, &state.app_settings.known_endpoints);
+    state.app_settings.apply_allowed_flags(&mut status.endpoints);
 
     for ep in &mut status.endpoints {
-        ep.is_allowed = match state.app_settings.allowed_endpoints {
-            Some(ref set) => set.contains(&ep.id),
-            None => ep.is_connected,
-        };
         if ep.last_seen.is_none() {
             ep.last_seen = state
                 .app_settings

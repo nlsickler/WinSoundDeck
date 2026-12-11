@@ -88,11 +88,9 @@ pub fn handle_request(
                     guard
                         .app_settings
                         .remember_known_endpoints(&status.endpoints, &path);
-                    if let Some(ref set) = guard.app_settings.allowed_endpoints {
-                        for ep in &mut status.endpoints {
-                            ep.is_allowed = set.contains(&ep.id);
-                        }
-                    }
+                    guard
+                        .app_settings
+                        .apply_allowed_flags(&mut status.endpoints);
                     (IpcResponse::Status(status), false)
                 }
                 Err(e) => (
