@@ -105,6 +105,7 @@ fn main() {
             commands::clear_unpinned_apps,
             commands::set_endpoint_allowed,
             commands::forget_endpoint,
+            commands::forget_offline_endpoints,
             commands::set_default_endpoint,
             commands::set_include_disconnected,
             commands::get_app_version,

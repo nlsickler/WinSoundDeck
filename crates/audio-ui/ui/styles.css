@@ -643,6 +643,12 @@ button:hover {
   color: var(--muted);
 }
 
+.visibility-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .visibility-subtabs {
   display: flex;
   gap: 4px;

@@ -30,6 +30,7 @@ fn ipc_request_label(req: &IpcRequest) -> &'static str {
         IpcRequest::ClearUnpinnedApps => "ClearUnpinnedApps",
         IpcRequest::SetEndpointAllowed { .. } => "SetEndpointAllowed",
         IpcRequest::ForgetEndpoint { .. } => "ForgetEndpoint",
+        IpcRequest::ForgetOfflineEndpoints => "ForgetOfflineEndpoints",
         IpcRequest::SetDefaultEndpoint { .. } => "SetDefaultEndpoint",
         IpcRequest::SetIncludeDisconnected { .. } => "SetIncludeDisconnected",
         IpcRequest::Shutdown => "Shutdown",

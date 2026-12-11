@@ -5,8 +5,8 @@ const { invoke } = window.__TAURI__.core;
 const expandedIds = new Set();
 let pendingWinRemoveId = null;
 
-export function setupVisibilityControls() {
-  const subtabBtns = document.querySelectorAll(".subtab-btn");
+export function setupVisibilityControls(onRefresh) {
+  const subtabBtns = document.querySelectorAll(".subtab-btn[data-subtab]");
   const outputsList = document.getElementById("visibility-outputs-list");
   const inputsList = document.getElementById("visibility-inputs-list");
   for (const btn of subtabBtns) {
@@ -17,6 +17,16 @@ export function setupVisibilityControls() {
       }
       outputsList.classList.toggle("collapsed", target !== "outputs");
       inputsList.classList.toggle("collapsed", target !== "inputs");
+    };
+  }
+  const forgetOfflineBtn = document.getElementById("visibility-forget-offline-btn");
+  if (forgetOfflineBtn) {
+    forgetOfflineBtn.onclick = async () => {
+      const res = await invokeAction("forget_offline_endpoints", {}, { onRefresh });
+      if (res.ok) {
+        expandedIds.clear();
+        pendingWinRemoveId = null;
+      }
     };
   }
 }
@@ -212,6 +222,12 @@ function updateVisibilityCard(card, ep) {
 }
 
 export function renderVisibilityTab(endpoints, onRefresh) {
+  const forgetOfflineBtn = document.getElementById("visibility-forget-offline-btn");
+  if (forgetOfflineBtn) {
+    const offlineCount = endpoints.filter((e) => !e.is_connected).length;
+    forgetOfflineBtn.classList.toggle("collapsed", offlineCount === 0);
+    forgetOfflineBtn.textContent = `Forget Offline (${offlineCount})`;
+  }
   const byVisibilityConnectedAlpha = (a, b) => {
     const allowedDiff = Number(Boolean(b.is_allowed)) - Number(Boolean(a.is_allowed));
     if (allowedDiff !== 0) return allowedDiff;

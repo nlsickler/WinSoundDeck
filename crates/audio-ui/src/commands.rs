@@ -280,6 +280,11 @@ pub async fn forget_endpoint(endpoint_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn forget_offline_endpoints() -> Result<(), String> {
+    ipc_ok(IpcRequest::ForgetOfflineEndpoints).await
+}
+
+#[tauri::command]
 pub async fn set_default_endpoint(endpoint_id: String, role: DeviceRole) -> Result<(), String> {
     ipc_ok(IpcRequest::SetDefaultEndpoint { endpoint_id, role }).await
 }

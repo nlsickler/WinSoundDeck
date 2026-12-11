@@ -87,6 +87,7 @@ pub enum IpcRequest {
     ForgetEndpoint {
         endpoint_id: String,
     },
+    ForgetOfflineEndpoints,
     SetDefaultEndpoint {
         endpoint_id: String,
         role: DeviceRole,

@@ -326,6 +326,24 @@ pub fn handle_request(
             }
             (IpcResponse::Ok, false)
         }
+        IpcRequest::ForgetOfflineEndpoints => {
+            let mut connected_ids = std::collections::HashSet::new();
+            for flow in [DataFlow::Render, DataFlow::Capture] {
+                if let Ok(eps) = enumerator.list_active_endpoints(flow) {
+                    for ep in eps {
+                        connected_ids.insert(ep.id);
+                    }
+                }
+            }
+            if let Ok(mut guard) = state.lock() {
+                let path = guard.app_settings_path.clone();
+                let removed = guard
+                    .app_settings
+                    .forget_offline_endpoints(&connected_ids, &path);
+                log_info!("ForgetOfflineEndpoints(removed={removed})");
+            }
+            (IpcResponse::Ok, false)
+        }
         IpcRequest::SetDefaultEndpoint { endpoint_id, role } => {
             let res = PolicyClient::new().and_then(|policy| {
                 if role == DeviceRole::Multimedia {

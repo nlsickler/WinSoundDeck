@@ -229,7 +229,7 @@ setupFilterMenu();
 setupAppsTabControls(refreshAll, updateFilterUi);
 setupDevicesTabControls(refreshAll, updateFilterUi);
 setupPresetsBar(refreshAll);
-setupVisibilityControls();
+setupVisibilityControls(refreshAll);
 setupAppSettingsTab();
 document.getElementById("refresh-btn").onclick = () => refreshAll(true);
 function scalePeak(v) {

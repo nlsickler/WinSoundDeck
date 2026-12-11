@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -112,6 +112,27 @@ impl AppSettingsStore {
         if removed_known || removed_allowed {
             self.save(path);
         }
+    }
+
+    pub fn forget_offline_endpoints(
+        &mut self,
+        connected_ids: &HashSet<String>,
+        path: &Path,
+    ) -> usize {
+        let before = self.known_endpoints.len();
+        self.known_endpoints
+            .retain(|id, _| connected_ids.contains(id));
+        let removed = before.saturating_sub(self.known_endpoints.len());
+        let mut allowed_changed = false;
+        if let Some(ref mut allowed) = self.allowed_endpoints {
+            let before_allowed = allowed.len();
+            allowed.retain(|id| connected_ids.contains(id) || self.known_endpoints.contains_key(id));
+            allowed_changed = allowed.len() != before_allowed;
+        }
+        if removed > 0 || allowed_changed {
+            self.save(path);
+        }
+        removed
     }
 }
 
@@ -281,5 +302,50 @@ mod tests {
             AppSettingsStore::resolve_endpoint_id("ep-old-guid", active_unrelated, &known),
             None
         );
+    }
+
+    #[test]
+    fn forget_offline_endpoints_removes_only_disconnected_devices() {
+        let path = temp_settings_path("forget_offline");
+        let mut store = AppSettingsStore {
+            allowed_endpoints: Some(
+                ["ep-live", "ep-offline-1", "ep-offline-2"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+        for (id, name) in [
+            ("ep-live", "Live Speakers"),
+            ("ep-offline-1", "Old Dock"),
+            ("ep-offline-2", "Old Headset"),
+        ] {
+            store.known_endpoints.insert(
+                id.to_string(),
+                KnownEndpoint {
+                    friendly_name: name.to_string(),
+                    flow: DataFlow::Render,
+                    is_bluetooth: false,
+                    last_seen: Some(100),
+                },
+            );
+        }
+
+        let connected: std::collections::HashSet<String> =
+            ["ep-live".to_string()].into_iter().collect();
+        let removed = store.forget_offline_endpoints(&connected, &path);
+        assert_eq!(removed, 2);
+
+        let reloaded = AppSettingsStore::load(&path);
+        assert!(reloaded.known_endpoints.contains_key("ep-live"));
+        assert!(!reloaded.known_endpoints.contains_key("ep-offline-1"));
+        assert!(!reloaded.known_endpoints.contains_key("ep-offline-2"));
+        let allowed = reloaded.allowed_endpoints.as_ref().unwrap();
+        assert!(allowed.contains("ep-live"));
+        assert!(!allowed.contains("ep-offline-1"));
+        assert!(!allowed.contains("ep-offline-2"));
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

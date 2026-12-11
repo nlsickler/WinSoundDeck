@@ -68,9 +68,12 @@
     <section class="tab-panel" id="tab-visibility" role="tabpanel">
       <div class="visibility-header">
         <h2>Device Visibility</h2>
-        <div class="visibility-subtabs">
-          <button class="subtab-btn active" data-subtab="outputs">Outputs</button>
-          <button class="subtab-btn" data-subtab="inputs">Inputs</button>
+        <div class="visibility-actions">
+          <button id="visibility-forget-offline-btn" class="btn-secondary subtab-btn collapsed" type="button" title="Forget all offline devices from WinSoundDeck">Forget Offline</button>
+          <div class="visibility-subtabs">
+            <button class="subtab-btn active" data-subtab="outputs">Outputs</button>
+            <button class="subtab-btn" data-subtab="inputs">Inputs</button>
+          </div>
         </div>
       </div>
       <div id="visibility-outputs-list" class="card-list"></div>
