@@ -134,19 +134,22 @@ pub async fn clear_active_preset(app: AppHandle) -> Result<(), String> {
     ipc_and_refresh_tray(app, IpcRequest::ClearActivePreset).await
 }
 
+async fn ipc_ok(req: IpcRequest) -> Result<(), String> {
+    ipc_call_async(req).await.map(|_| ())
+}
+
 #[tauri::command]
 pub async fn set_endpoint_volume(
     flow: DataFlow,
     endpoint_id: String,
     volume: f32,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetEndpointVolume {
+    ipc_ok(IpcRequest::SetEndpointVolume {
         flow,
         endpoint_id,
         volume,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -155,13 +158,12 @@ pub async fn set_endpoint_mute(
     endpoint_id: String,
     muted: bool,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetEndpointMute {
+    ipc_ok(IpcRequest::SetEndpointMute {
         flow,
         endpoint_id,
         muted,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -171,14 +173,13 @@ pub async fn set_session_mute(
     app_key: Option<String>,
     muted: bool,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetSessionMute {
+    ipc_ok(IpcRequest::SetSessionMute {
         endpoint_id,
         pid,
         app_key,
         muted,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -188,14 +189,13 @@ pub async fn route_app(
     flow: DataFlow,
     endpoint_id: String,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::RouteApp {
+    ipc_ok(IpcRequest::RouteApp {
         pid,
         app_key,
         flow,
         endpoint_id,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -205,14 +205,13 @@ pub async fn start_loopback(
     target_endpoint_id: String,
     volume: f32,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::StartLoopback {
+    ipc_ok(IpcRequest::StartLoopback {
         pid,
         app_key,
         target_endpoint_id,
         volume,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -221,13 +220,12 @@ pub async fn stop_loopback(
     app_key: Option<String>,
     target_endpoint_id: String,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::StopLoopback {
+    ipc_ok(IpcRequest::StopLoopback {
         pid,
         app_key,
         target_endpoint_id,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -238,15 +236,14 @@ pub async fn set_app_output_volume(
     volume: f32,
     finalize: bool,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetAppOutputVolume {
+    ipc_ok(IpcRequest::SetAppOutputVolume {
         pid,
         app_key,
         endpoint_id,
         volume,
         finalize,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -255,47 +252,41 @@ pub async fn set_app_pinned(
     app_key: Option<String>,
     pinned: bool,
 ) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetAppPinned {
+    ipc_ok(IpcRequest::SetAppPinned {
         pid,
         app_key,
         pinned,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
 pub async fn clear_unpinned_apps() -> Result<(), String> {
-    ipc_call_async(IpcRequest::ClearUnpinnedApps).await?;
-    Ok(())
+    ipc_ok(IpcRequest::ClearUnpinnedApps).await
 }
 
 #[tauri::command]
 pub async fn set_endpoint_allowed(endpoint_id: String, allowed: bool) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetEndpointAllowed {
+    ipc_ok(IpcRequest::SetEndpointAllowed {
         endpoint_id,
         allowed,
     })
-    .await?;
-    Ok(())
+    .await
 }
 
 #[tauri::command]
 pub async fn forget_endpoint(endpoint_id: String) -> Result<(), String> {
-    ipc_call_async(IpcRequest::ForgetEndpoint { endpoint_id }).await?;
-    Ok(())
+    ipc_ok(IpcRequest::ForgetEndpoint { endpoint_id }).await
 }
 
 #[tauri::command]
 pub async fn set_default_endpoint(endpoint_id: String, role: DeviceRole) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetDefaultEndpoint { endpoint_id, role }).await?;
-    Ok(())
+    ipc_ok(IpcRequest::SetDefaultEndpoint { endpoint_id, role }).await
 }
 
 #[tauri::command]
 pub async fn set_include_disconnected(include: bool) -> Result<(), String> {
-    ipc_call_async(IpcRequest::SetIncludeDisconnected { include }).await?;
-    Ok(())
+    ipc_ok(IpcRequest::SetIncludeDisconnected { include }).await
 }
 
 #[tauri::command]

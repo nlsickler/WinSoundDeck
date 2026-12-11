@@ -34,9 +34,19 @@ pub fn format_startup_command(exe_path: &Path) -> String {
     format!("\"{}\"", exe_path.display())
 }
 
+async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Task failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn remove_windows_endpoint(endpoint_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let instance_id = pnp_instance_id_for_endpoint(&endpoint_id)?;
         let script = format!(
             "$p = Start-Process -FilePath 'pnputil.exe' -ArgumentList @('/remove-device', '{instance_id}') -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
@@ -56,12 +66,11 @@ pub async fn remove_windows_endpoint(endpoint_id: String) -> Result<(), String> 
         Ok(())
     })
     .await
-    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[tauri::command]
 pub async fn open_bluetooth_settings() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_blocking(|| {
         Command::new("explorer.exe")
             .arg("ms-settings:bluetooth")
             .spawn()
@@ -69,12 +78,11 @@ pub async fn open_bluetooth_settings() -> Result<(), String> {
         Ok(())
     })
     .await
-    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[tauri::command]
 pub async fn open_sound_properties(endpoint_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let uri = sound_properties_uri_for_endpoint(&endpoint_id)?;
         Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", &format!("Start-Process '{uri}'")])
@@ -84,7 +92,6 @@ pub async fn open_sound_properties(endpoint_id: String) -> Result<(), String> {
         Ok(())
     })
     .await
-    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 fn query_launch_at_login_sync() -> Result<bool, String> {
@@ -98,14 +105,12 @@ fn query_launch_at_login_sync() -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn get_launch_at_login() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(query_launch_at_login_sync)
-        .await
-        .map_err(|e| format!("Task failed: {e}"))?
+    run_blocking(query_launch_at_login_sync).await
 }
 
 #[tauri::command]
 pub async fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         if enabled {
             let exe = std::env::current_exe()
                 .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
@@ -141,7 +146,6 @@ pub async fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
         Ok(enabled)
     })
     .await
-    .map_err(|e| format!("Task failed: {e}"))?
 }
 
 #[cfg(test)]
