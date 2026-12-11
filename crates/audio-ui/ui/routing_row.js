@@ -3,6 +3,7 @@ import {
   createMeterSlider,
   isSliderDragging,
   pct,
+  reportUiError,
 } from "./dom.js";
 import { appIdFor, applyAppIcon } from "./app_utils.js";
 import {
@@ -79,27 +80,36 @@ export function buildRoutingRow(onRefresh, { vertical = false } = {}) {
       if (!ctx) return;
       const { session, endpoint } = ctx;
       rememberedOutputVolumes.set(`${appIdFor(session)}:${endpoint.id}`, v);
-      await invoke("set_app_output_volume", {
-        pid: session.pid,
-        appKey: session.app_key || null,
-        endpointId: endpoint.id,
-        volume: v,
-        finalize: false,
-      });
+      try {
+        await invoke("set_app_output_volume", {
+          pid: session.pid,
+          appKey: session.app_key || null,
+          endpointId: endpoint.id,
+          volume: v,
+          finalize: false,
+        });
+      } catch (err) {
+        reportUiError("set_app_output_volume", err, { silentToast: true });
+      }
     },
     onChange: async (v) => {
       const ctx = row._ctx;
       if (!ctx) return;
       const { session, endpoint } = ctx;
       rememberedOutputVolumes.set(`${appIdFor(session)}:${endpoint.id}`, v);
-      await invoke("set_app_output_volume", {
-        pid: session.pid,
-        appKey: session.app_key || null,
-        endpointId: endpoint.id,
-        volume: v,
-        finalize: true,
-      });
-      await onRefresh(true);
+      try {
+        await invoke("set_app_output_volume", {
+          pid: session.pid,
+          appKey: session.app_key || null,
+          endpointId: endpoint.id,
+          volume: v,
+          finalize: true,
+        });
+      } catch (err) {
+        reportUiError("set_app_output_volume", err);
+      } finally {
+        await onRefresh(true);
+      }
     },
   });
 

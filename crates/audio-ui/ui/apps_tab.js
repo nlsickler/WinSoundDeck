@@ -1,4 +1,4 @@
-import { loadBoolPref, saveBoolPref, syncKeyedList } from "./dom.js";
+import { invokeAction, loadBoolPref, reportUiError, saveBoolPref, syncKeyedList } from "./dom.js";
 import {
   appDisplayName,
   appIdFor,
@@ -50,10 +50,9 @@ export function setupAppsTabControls(onRefresh, onFilterChange) {
   }
   const clearBtn = document.getElementById("apps-clear-unpinned-btn");
   if (clearBtn) {
-    clearBtn.onclick = async (e) => {
+    clearBtn.onclick = (e) => {
       e.stopPropagation();
-      await invoke("clear_unpinned_apps");
-      if (onRefresh) await onRefresh(true);
+      invokeAction("clear_unpinned_apps", {}, { onRefresh });
     };
   }
 }
@@ -152,32 +151,40 @@ function buildAppCard(onRefresh) {
     subPidsList.classList.toggle("collapsed", !showSubs);
   };
 
-  pinBtn.onclick = async () => {
+  pinBtn.onclick = () => {
     const group = card._group;
     if (!group) return;
     const s = group.primary;
-    await invoke("set_app_pinned", {
-      pid: s.pid,
-      appKey: s.app_key || null,
-      pinned: !s.is_pinned,
-    });
-    await onRefresh(true);
+    invokeAction(
+      "set_app_pinned",
+      {
+        pid: s.pid,
+        appKey: s.app_key || null,
+        pinned: !s.is_pinned,
+      },
+      { onRefresh }
+    );
   };
 
   muteBtn.onclick = async () => {
     const group = card._group;
     if (!group) return;
     const targetMuted = !group.sessions.every((x) => x.muted);
-    for (const s of group.sessions) {
-      clearPrimaryUnchecked(appIdFor(s));
-      await invoke("set_session_mute", {
-        endpointId: s.endpoint_id,
-        pid: s.pid,
-        appKey: s.app_key || null,
-        muted: targetMuted,
-      });
+    try {
+      for (const s of group.sessions) {
+        clearPrimaryUnchecked(appIdFor(s));
+        await invoke("set_session_mute", {
+          endpointId: s.endpoint_id,
+          pid: s.pid,
+          appKey: s.app_key || null,
+          muted: targetMuted,
+        });
+      }
+    } catch (err) {
+      reportUiError("set_session_mute", err);
+    } finally {
+      await onRefresh(true);
     }
-    await onRefresh(true);
   };
 
   return card;
@@ -200,17 +207,20 @@ function buildSubPidCard(onRefresh) {
 
   card.append(header, outputs);
 
-  muteBtn.onclick = async () => {
+  muteBtn.onclick = () => {
     const s = card._item;
     if (!s) return;
     clearPrimaryUnchecked(appIdFor(s));
-    await invoke("set_session_mute", {
-      endpointId: s.endpoint_id,
-      pid: s.pid,
-      appKey: s.app_key || null,
-      muted: !s.muted,
-    });
-    await onRefresh(true);
+    invokeAction(
+      "set_session_mute",
+      {
+        endpointId: s.endpoint_id,
+        pid: s.pid,
+        appKey: s.app_key || null,
+        muted: !s.muted,
+      },
+      { onRefresh }
+    );
   };
 
   return card;

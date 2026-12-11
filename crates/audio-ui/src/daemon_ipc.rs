@@ -7,9 +7,51 @@ use audio_core::ipc::{send_ipc_request, IpcRequest, IpcResponse, DEFAULT_PIPE_NA
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn ipc_request_label(req: &IpcRequest) -> &'static str {
+    match req {
+        IpcRequest::Ping => "Ping",
+        IpcRequest::GetStatus => "GetStatus",
+        IpcRequest::GetPeaks => "GetPeaks",
+        IpcRequest::ListPresets => "ListPresets",
+        IpcRequest::ApplyPreset { .. } => "ApplyPreset",
+        IpcRequest::SaveCurrentAsPreset { .. } => "SaveCurrentAsPreset",
+        IpcRequest::DeletePreset { .. } => "DeletePreset",
+        IpcRequest::RenamePreset { .. } => "RenamePreset",
+        IpcRequest::ReorderPresets { .. } => "ReorderPresets",
+        IpcRequest::ClearActivePreset => "ClearActivePreset",
+        IpcRequest::SetEndpointVolume { .. } => "SetEndpointVolume",
+        IpcRequest::SetEndpointMute { .. } => "SetEndpointMute",
+        IpcRequest::SetSessionMute { .. } => "SetSessionMute",
+        IpcRequest::RouteApp { .. } => "RouteApp",
+        IpcRequest::StartLoopback { .. } => "StartLoopback",
+        IpcRequest::StopLoopback { .. } => "StopLoopback",
+        IpcRequest::SetAppOutputVolume { .. } => "SetAppOutputVolume",
+        IpcRequest::SetAppPinned { .. } => "SetAppPinned",
+        IpcRequest::ClearUnpinnedApps => "ClearUnpinnedApps",
+        IpcRequest::SetEndpointAllowed { .. } => "SetEndpointAllowed",
+        IpcRequest::ForgetEndpoint { .. } => "ForgetEndpoint",
+        IpcRequest::SetDefaultEndpoint { .. } => "SetDefaultEndpoint",
+        IpcRequest::SetIncludeDisconnected { .. } => "SetIncludeDisconnected",
+        IpcRequest::Shutdown => "Shutdown",
+    }
+}
+
 pub fn ipc_call(req: IpcRequest) -> Result<IpcResponse, String> {
-    match send_ipc_request(DEFAULT_PIPE_NAME, &req).map_err(|e| e.to_string())? {
-        IpcResponse::Error { message } => Err(message),
+    let label = ipc_request_label(&req);
+    let resp = send_ipc_request(DEFAULT_PIPE_NAME, &req).map_err(|e| {
+        let msg = e.to_string();
+        if matches!(req, IpcRequest::GetPeaks) {
+            audio_core::log_debug!("IPC {label} transport failed: {msg}");
+        } else {
+            audio_core::log_error!("IPC {label} transport failed: {msg}");
+        }
+        msg
+    })?;
+    match resp {
+        IpcResponse::Error { message } => {
+            audio_core::log_error!("IPC {label} returned error: {message}");
+            Err(message)
+        }
         other => Ok(other),
     }
 }

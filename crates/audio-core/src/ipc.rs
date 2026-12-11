@@ -25,7 +25,9 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
+};
 
 use crate::{DataFlow, DeviceRole};
 
@@ -552,6 +554,104 @@ where
     Ok(())
 }
 
+fn handle_pipe_connection_overlapped<F>(
+    pipe: OwnedHandle,
+    event: HANDLE,
+    mut handler: F,
+) -> bool
+where
+    F: FnMut(IpcRequest) -> (IpcResponse, bool),
+{
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let should_exit = match read_line_overlapped(pipe.0, event, deadline) {
+        Ok(line) if line.is_empty() => false,
+        Ok(line) => {
+            let (resp, exit) = match serde_json::from_str::<IpcRequest>(&line) {
+                Ok(req) => handler(req),
+                Err(e) => (
+                    IpcResponse::Error {
+                        message: format!("Invalid request JSON: {e}"),
+                    },
+                    false,
+                ),
+            };
+            if let Ok(mut out) = serde_json::to_string(&resp) {
+                out.push('\n');
+                let _ = write_all_overlapped(pipe.0, event, out.as_bytes(), deadline);
+            }
+            exit
+        }
+        Err(_) => false,
+    };
+
+    unsafe {
+        let _ = FlushFileBuffers(pipe.0);
+        let _ = DisconnectNamedPipe(pipe.0);
+    }
+    drop(pipe);
+    should_exit
+}
+
+enum AcceptResult {
+    Connected(OwnedHandle),
+    Shutdown,
+}
+
+fn create_and_accept_pipe_overlapped(
+    wide_name: &HSTRING,
+    connect_event: HANDLE,
+    shutdown_event: HANDLE,
+) -> std::io::Result<AcceptResult> {
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide_name,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            65536,
+            65536,
+            0,
+            None,
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    let pipe = OwnedHandle(raw);
+
+    unsafe { ResetEvent(connect_event) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+    let mut overlapped = OVERLAPPED {
+        hEvent: connect_event,
+        ..Default::default()
+    };
+    let res = unsafe { ConnectNamedPipe(pipe.0, Some(&mut overlapped)) };
+    match res {
+        Ok(()) => Ok(AcceptResult::Connected(pipe)),
+        Err(err) if err.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
+            Ok(AcceptResult::Connected(pipe))
+        }
+        Err(err) if err.code() == ERROR_IO_PENDING.to_hresult() => {
+            let events = [connect_event, shutdown_event];
+            let wait = unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
+            if wait == WAIT_OBJECT_0 {
+                let mut dummy = 0u32;
+                unsafe { GetOverlappedResult(pipe.0, &overlapped, &mut dummy, false) }
+                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+                Ok(AcceptResult::Connected(pipe))
+            } else {
+                unsafe {
+                    let _ = CancelIoEx(pipe.0, Some(&overlapped));
+                    let mut dummy = 0u32;
+                    let _ = GetOverlappedResult(pipe.0, &overlapped, &mut dummy, true);
+                }
+                Ok(AcceptResult::Shutdown)
+            }
+        }
+        Err(err) => Err(std::io::Error::from_raw_os_error(err.code().0)),
+    }
+}
+
 /// Concurrent Windows Named Pipe server backed by a fixed worker pool.
 ///
 /// Each worker thread calls `init_worker()` once at startup (e.g. to initialize COM and
@@ -573,7 +673,16 @@ where
     let shutdown = Arc::new(AtomicBool::new(false));
     let init_worker = Arc::new(init_worker);
     let handler = Arc::new(handler);
-    let pipe_name_owned = pipe_name.to_string();
+
+    let connect_event = OwnedHandle(
+        unsafe { CreateEventW(None, true, false, None) }
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?,
+    );
+    let shutdown_event = OwnedHandle(
+        unsafe { CreateEventW(None, true, false, None) }
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?,
+    );
+    let shutdown_ev_raw = shutdown_event.0 .0 as usize;
 
     let mut handles = Vec::with_capacity(worker_count);
     for _ in 0..worker_count {
@@ -581,9 +690,12 @@ where
         let shutdown_w = Arc::clone(&shutdown);
         let init_w = Arc::clone(&init_worker);
         let handler_w = Arc::clone(&handler);
-        let wake_pipe = pipe_name_owned.clone();
         handles.push(std::thread::spawn(move || -> std::io::Result<()> {
             let ctx = init_w()?;
+            let io_event = OwnedHandle(
+                unsafe { CreateEventW(None, true, false, None) }
+                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?,
+            );
             let (lock, cvar) = &*queue_w;
             loop {
                 let raw_handle = {
@@ -599,25 +711,15 @@ where
                         continue;
                     }
                 };
-                let handle = HANDLE(raw_handle as *mut std::ffi::c_void);
-                let should_exit = handle_pipe_connection(handle, |req| handler_w(&ctx, req));
+                let pipe = OwnedHandle(HANDLE(raw_handle as *mut std::ffi::c_void));
+                let should_exit =
+                    handle_pipe_connection_overlapped(pipe, io_event.0, |req| handler_w(&ctx, req));
                 if should_exit {
                     shutdown_w.store(true, Ordering::Release);
                     cvar.notify_all();
-                    // Wake the accept loop if it is blocked in `ConnectNamedPipe`.
-                    let wide = HSTRING::from(wake_pipe.as_str());
-                    if let Ok(dummy) = unsafe {
-                        CreateFileW(
-                            &wide,
-                            GENERIC_READ.0 | GENERIC_WRITE.0,
-                            FILE_SHARE_NONE,
-                            None,
-                            OPEN_EXISTING,
-                            Default::default(),
-                            None,
-                        )
-                    } {
-                        let _ = OwnedHandle(dummy);
+                    // SAFETY: `shutdown_event` remains alive on the accept thread until all workers join.
+                    unsafe {
+                        let _ = SetEvent(HANDLE(shutdown_ev_raw as *mut std::ffi::c_void));
                     }
                     break;
                 }
@@ -632,19 +734,22 @@ where
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        match create_and_accept_pipe(&wide_name) {
-            Ok(handle) => {
+        match create_and_accept_pipe_overlapped(&wide_name, connect_event.0, shutdown_event.0) {
+            Ok(AcceptResult::Connected(pipe)) => {
                 if shutdown.load(Ordering::Acquire) {
                     unsafe {
-                        let _ = DisconnectNamedPipe(handle);
-                        let _ = CloseHandle(handle);
+                        let _ = DisconnectNamedPipe(pipe.0);
                     }
+                    drop(pipe);
                     break;
                 }
+                let raw = pipe.0 .0 as usize;
+                std::mem::forget(pipe);
                 let (lock, cvar) = &*queue;
-                lock.lock().expect("pipe queue lock").push_back(handle.0 as usize);
+                lock.lock().expect("pipe queue lock").push_back(raw);
                 cvar.notify_one();
             }
+            Ok(AcceptResult::Shutdown) => break,
             Err(e) => {
                 accept_err = Some(e);
                 break;
@@ -653,6 +758,9 @@ where
     }
 
     shutdown.store(true, Ordering::Release);
+    unsafe {
+        let _ = SetEvent(shutdown_event.0);
+    }
     queue.1.notify_all();
     for h in handles {
         let _ = h.join();

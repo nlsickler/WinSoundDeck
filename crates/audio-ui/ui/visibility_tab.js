@@ -1,4 +1,4 @@
-import { syncKeyedList } from "./dom.js";
+import { invokeAction, syncKeyedList } from "./dom.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -118,22 +118,21 @@ function buildVisibilityCard(onRefresh) {
   statusTag.onclick = toggleExpand;
   statusTag.style.cursor = "pointer";
 
-  eyeBtn.onclick = async () => {
+  eyeBtn.onclick = () => {
     const ep = card._item;
     if (!ep) return;
-    await invoke("set_endpoint_allowed", {
-      endpointId: ep.id,
-      allowed: !ep.is_allowed,
-    });
-    await onRefresh(true);
+    invokeAction(
+      "set_endpoint_allowed",
+      { endpointId: ep.id, allowed: !ep.is_allowed },
+      { onRefresh }
+    );
   };
 
-  forgetBtn.onclick = async () => {
+  forgetBtn.onclick = () => {
     const ep = card._item;
     if (!ep) return;
     expandedIds.delete(ep.id);
-    await invoke("forget_endpoint", { endpointId: ep.id });
-    await onRefresh(true);
+    invokeAction("forget_endpoint", { endpointId: ep.id }, { onRefresh });
   };
 
   btSettingsBtn.onclick = async () => {

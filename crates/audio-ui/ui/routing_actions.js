@@ -1,4 +1,4 @@
-import { openContextMenu } from "./dom.js";
+import { invokeAction, openContextMenu, reportUiError } from "./dom.js";
 import { appIdFor } from "./app_utils.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -19,7 +19,8 @@ export async function toggleRouting(ctx, nextEnabled, onRefresh) {
   const { session, endpoint, isPrimary, isLoopback, activeLoopbacks } = ctx;
   const appId = appIdFor(session);
   const appKey = session.app_key || null;
-  if (isPrimary) {
+  try {
+    if (isPrimary) {
     if (nextEnabled) {
       explicitlyUncheckedIds.delete(appId);
       await invoke("set_session_mute", {
@@ -117,8 +118,12 @@ export async function toggleRouting(ctx, nextEnabled, onRefresh) {
       appKey,
       targetEndpointId: endpoint.id,
     });
+    }
+  } catch (err) {
+    reportUiError("toggleRouting", err);
+  } finally {
+    await onRefresh(true);
   }
-  await onRefresh(true);
 }
 
 export async function makePrimaryOutput(ctx, onRefresh) {
@@ -143,45 +148,50 @@ export async function makePrimaryOutput(ctx, onRefresh) {
       0.5;
 
   explicitlyUncheckedIds.delete(appId);
-  await invoke("route_app", {
-    pid: session.pid,
-    appKey,
-    flow: "Render",
-    endpointId: endpoint.id,
-  });
-  if (isLoopback) {
-    await new Promise((r) => setTimeout(r, 250));
-    await invoke("stop_loopback", {
+  try {
+    await invoke("route_app", {
       pid: session.pid,
       appKey,
-      targetEndpointId: endpoint.id,
+      flow: "Render",
+      endpointId: endpoint.id,
     });
-  } else if (keepOldPrimaryAsSecondary) {
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  await invoke("set_session_mute", {
-    endpointId: endpoint.id,
-    pid: session.pid,
-    appKey,
-    muted: false,
-  });
-  await invoke("set_app_output_volume", {
-    pid: session.pid,
-    appKey,
-    endpointId: endpoint.id,
-    volume: targetVol,
-    finalize: true,
-  });
-  if (keepOldPrimaryAsSecondary) {
-    rememberedOutputVolumes.set(`${appId}:${oldPrimaryId}`, oldPrimaryVol);
-    await invoke("start_loopback", {
+    if (isLoopback) {
+      await new Promise((r) => setTimeout(r, 250));
+      await invoke("stop_loopback", {
+        pid: session.pid,
+        appKey,
+        targetEndpointId: endpoint.id,
+      });
+    } else if (keepOldPrimaryAsSecondary) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await invoke("set_session_mute", {
+      endpointId: endpoint.id,
       pid: session.pid,
       appKey,
-      targetEndpointId: oldPrimaryId,
-      volume: oldPrimaryVol,
+      muted: false,
     });
+    await invoke("set_app_output_volume", {
+      pid: session.pid,
+      appKey,
+      endpointId: endpoint.id,
+      volume: targetVol,
+      finalize: true,
+    });
+    if (keepOldPrimaryAsSecondary) {
+      rememberedOutputVolumes.set(`${appId}:${oldPrimaryId}`, oldPrimaryVol);
+      await invoke("start_loopback", {
+        pid: session.pid,
+        appKey,
+        targetEndpointId: oldPrimaryId,
+        volume: oldPrimaryVol,
+      });
+    }
+  } catch (err) {
+    reportUiError("makePrimaryOutput", err);
+  } finally {
+    await onRefresh(true);
   }
-  await onRefresh(true);
 }
 
 export function openStripContextMenu(e, ctx, onRefresh, { includePin = true } = {}) {
@@ -195,14 +205,16 @@ export function openStripContextMenu(e, ctx, onRefresh, { includePin = true } = 
   if (includePin) {
     items.push({
       label: session.is_pinned ? "📌 Unpin App" : "📌 Pin App",
-      onClick: async () => {
-        await invoke("set_app_pinned", {
-          pid: session.pid,
-          appKey: session.app_key || null,
-          pinned: !session.is_pinned,
-        });
-        await onRefresh(true);
-      },
+      onClick: () =>
+        invokeAction(
+          "set_app_pinned",
+          {
+            pid: session.pid,
+            appKey: session.app_key || null,
+            pinned: !session.is_pinned,
+          },
+          { onRefresh }
+        ),
     });
   }
 

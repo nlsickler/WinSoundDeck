@@ -1,4 +1,5 @@
 import {
+  invokeAction,
   loadBoolPref,
   openEndpointContextMenu,
   saveBoolPref,
@@ -114,38 +115,37 @@ function buildDeviceCard(onRefresh) {
   appCountBadge.onclick = toggleExpand;
   appCountBadge.style.cursor = "pointer";
 
-  muteBtn.onclick = async () => {
+  muteBtn.onclick = () => {
     const ep = card._ep;
     if (!ep || ep.is_connected === false) return;
-    await invoke("set_endpoint_mute", {
-      flow: ep.flow,
-      endpointId: ep.id,
-      muted: !ep.muted,
-    });
-    await onRefresh(true);
+    invokeAction(
+      "set_endpoint_mute",
+      { flow: ep.flow, endpointId: ep.id, muted: !ep.muted },
+      { onRefresh }
+    );
   };
 
-  defaultBtn.onclick = async () => {
+  defaultBtn.onclick = () => {
     const ep = card._ep;
     if (!ep || ep.is_connected === false) return;
     if (!ep.is_default_multimedia) {
-      await invoke("set_default_endpoint", {
-        endpointId: ep.id,
-        role: "Multimedia",
-      });
-      await onRefresh(true);
+      invokeAction(
+        "set_default_endpoint",
+        { endpointId: ep.id, role: "Multimedia" },
+        { onRefresh }
+      );
     }
   };
 
-  commsBtn.onclick = async () => {
+  commsBtn.onclick = () => {
     const ep = card._ep;
     if (!ep || ep.is_connected === false) return;
     if (!ep.is_default_communications) {
-      await invoke("set_default_endpoint", {
-        endpointId: ep.id,
-        role: "Communications",
-      });
-      await onRefresh(true);
+      invokeAction(
+        "set_default_endpoint",
+        { endpointId: ep.id, role: "Communications" },
+        { onRefresh }
+      );
     }
   };
 

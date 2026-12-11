@@ -1,4 +1,58 @@
+const { invoke: tauriInvoke } = window.__TAURI__.core;
 let draggingSlider = false;
+let lastToastKey = "";
+let lastToastAt = 0;
+
+export function showToast(message, kind = "error", durationMs = 4500) {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const text = String(message || "Unknown error");
+  const now = Date.now();
+  if (text === lastToastKey && now - lastToastAt < 1500) return;
+  lastToastKey = text;
+  lastToastAt = now;
+
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${kind}`;
+  toast.textContent = text;
+  toast.title = "Click to dismiss";
+  const remove = () => {
+    if (toast.isConnected) toast.remove();
+  };
+  toast.onclick = remove;
+  container.append(toast);
+  while (container.children.length > 3) {
+    container.firstElementChild.remove();
+  }
+  setTimeout(remove, durationMs);
+}
+
+export function reportUiError(context, err, { silentToast = false } = {}) {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.error(`${context} error:`, err);
+  tauriInvoke("log_ui_error", { context, message: detail }).catch(() => {});
+  if (!silentToast) {
+    showToast(`${context}: ${detail}`, "error");
+  }
+}
+
+export async function invokeAction(
+  cmd,
+  args = {},
+  { onRefresh = null, context = cmd, silentToast = false, refreshOnError = true } = {}
+) {
+  try {
+    const res = await tauriInvoke(cmd, args);
+    if (onRefresh) await onRefresh(true);
+    return { ok: true, value: res };
+  } catch (err) {
+    reportUiError(context, err, { silentToast });
+    if (onRefresh && refreshOnError) {
+      await onRefresh(true).catch(() => {});
+    }
+    return { ok: false, error: err };
+  }
+}
 
 export function pct(vol) {
   return Math.round(Math.max(0, Math.min(1, vol)) * 100);
@@ -81,17 +135,16 @@ export function openEndpointContextMenu(e, ep, invoke, onRefresh) {
   openContextMenu(e, [
     {
       label: "⚙️ Windows Sound Properties",
-      onClick: () => invoke("open_sound_properties", { endpointId: ep.id }),
+      onClick: () => invokeAction("open_sound_properties", { endpointId: ep.id }),
     },
     {
       label: "👁️ Hide",
-      onClick: async () => {
-        await invoke("set_endpoint_allowed", {
-          endpointId: ep.id,
-          allowed: false,
-        });
-        await onRefresh(true);
-      },
+      onClick: () =>
+        invokeAction(
+          "set_endpoint_allowed",
+          { endpointId: ep.id, allowed: false },
+          { onRefresh }
+        ),
     },
   ]);
 }

@@ -1,4 +1,4 @@
-import { openContextMenu, syncKeyedList } from "./dom.js";
+import { invokeAction, openContextMenu, reportUiError, syncKeyedList } from "./dom.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -48,8 +48,11 @@ function renderPresetManagerList(focusPresetId = null) {
         return;
       }
       if (next === p.name) return;
-      await invoke("rename_preset", { id: p.id, newName: next });
-      if (refreshHandler) await refreshHandler(true);
+      await invokeAction(
+        "rename_preset",
+        { id: p.id, newName: next },
+        { onRefresh: refreshHandler }
+      );
     };
     nameInput.onkeydown = (e) => {
       if (e.key === "Enter") {
@@ -68,11 +71,10 @@ function renderPresetManagerList(focusPresetId = null) {
     upBtn.textContent = "↑";
     upBtn.title = "Move earlier";
     upBtn.disabled = idx === 0;
-    upBtn.onclick = async () => {
+    upBtn.onclick = () => {
       const ids = reorderPresetAt(idx, -1);
       if (!ids) return;
-      await invoke("reorder_presets", { ids });
-      if (refreshHandler) await refreshHandler(true);
+      invokeAction("reorder_presets", { ids }, { onRefresh: refreshHandler });
     };
 
     const downBtn = document.createElement("button");
@@ -81,11 +83,10 @@ function renderPresetManagerList(focusPresetId = null) {
     downBtn.textContent = "↓";
     downBtn.title = "Move later";
     downBtn.disabled = idx === currentPresets.length - 1;
-    downBtn.onclick = async () => {
+    downBtn.onclick = () => {
       const ids = reorderPresetAt(idx, 1);
       if (!ids) return;
-      await invoke("reorder_presets", { ids });
-      if (refreshHandler) await refreshHandler(true);
+      invokeAction("reorder_presets", { ids }, { onRefresh: refreshHandler });
     };
 
     const delBtn = document.createElement("button");
@@ -93,9 +94,8 @@ function renderPresetManagerList(focusPresetId = null) {
     delBtn.className = "btn-icon-action btn-danger";
     delBtn.textContent = "🗑️";
     delBtn.title = `Delete "${p.name}"`;
-    delBtn.onclick = async () => {
-      await invoke("delete_preset", { id: p.id });
-      if (refreshHandler) await refreshHandler(true);
+    delBtn.onclick = () => {
+      invokeAction("delete_preset", { id: p.id }, { onRefresh: refreshHandler });
     };
 
     row.append(nameInput, upBtn, downBtn, delBtn);
@@ -194,11 +194,9 @@ export function setupPresetsBar(onRefresh) {
     const name = currentActivePresetName;
     resetBarControls();
     if (mode === "overwrite" && name) {
-      await invoke("save_current_as_preset", { name });
-      await onRefresh(true);
+      await invokeAction("save_current_as_preset", { name }, { onRefresh });
     } else if (mode === "delete" && id) {
-      await invoke("delete_preset", { id });
-      await onRefresh(true);
+      await invokeAction("delete_preset", { id }, { onRefresh });
     }
   };
 
@@ -206,9 +204,8 @@ export function setupPresetsBar(onRefresh) {
     e.preventDefault();
     const name = input.value.trim();
     if (!name) return;
-    await invoke("save_current_as_preset", { name });
-    resetBarControls();
-    await onRefresh(true);
+    const res = await invokeAction("save_current_as_preset", { name }, { onRefresh });
+    if (res.ok) resetBarControls();
   };
 }
 
@@ -268,7 +265,7 @@ export function renderPresets({ active_preset_id, presets }, onRefresh) {
           }
           await onRefresh(true);
         } catch (err) {
-          console.error("apply_preset error:", err);
+          reportUiError("apply_preset", err);
         } finally {
           applyingPresetId = null;
           pill.classList.remove("applying");
@@ -288,36 +285,29 @@ export function renderPresets({ active_preset_id, presets }, onRefresh) {
           {
             label: "⬅️ Move Left",
             disabled: idx === 0,
-            onClick: async () => {
+            onClick: () => {
               const ids = reorderPresetAt(idx, -1);
               if (!ids) return;
-              await invoke("reorder_presets", { ids });
-              await onRefresh(true);
+              invokeAction("reorder_presets", { ids }, { onRefresh });
             },
           },
           {
             label: "➡️ Move Right",
             disabled: idx === currentPresets.length - 1,
-            onClick: async () => {
+            onClick: () => {
               const ids = reorderPresetAt(idx, 1);
               if (!ids) return;
-              await invoke("reorder_presets", { ids });
-              await onRefresh(true);
+              invokeAction("reorder_presets", { ids }, { onRefresh });
             },
           },
           {
             label: "💾 Overwrite with Current",
-            onClick: async () => {
-              await invoke("save_current_as_preset", { name: preset.name });
-              await onRefresh(true);
-            },
+            onClick: () =>
+              invokeAction("save_current_as_preset", { name: preset.name }, { onRefresh }),
           },
           {
             label: "🗑️ Delete",
-            onClick: async () => {
-              await invoke("delete_preset", { id: preset.id });
-              await onRefresh(true);
-            },
+            onClick: () => invokeAction("delete_preset", { id: preset.id }, { onRefresh }),
           },
         ]);
       };

@@ -304,6 +304,11 @@ pub fn get_app_version() -> &'static str {
 }
 
 #[tauri::command]
+pub fn log_ui_error(context: String, message: String) {
+    audio_core::log_error!("UI [{context}]: {message}");
+}
+
+#[tauri::command]
 pub fn open_devtools(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         win.open_devtools();

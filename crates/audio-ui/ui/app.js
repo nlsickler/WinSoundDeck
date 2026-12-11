@@ -1,4 +1,4 @@
-import { isUserInteracting, setupTabs } from "./dom.js";
+import { invokeAction, isUserInteracting, reportUiError, setupTabs } from "./dom.js";
 import {
   hasActiveAppsFilters,
   renderAppsTab,
@@ -89,10 +89,12 @@ function setupFilterMenu() {
   });
 
   if (discCb) {
-    discCb.onchange = async () => {
-      await invoke("set_include_disconnected", { include: discCb.checked });
-      await refreshAll(true);
-    };
+    discCb.onchange = () =>
+      invokeAction(
+        "set_include_disconnected",
+        { include: discCb.checked },
+        { onRefresh: refreshAll }
+      );
   }
 
   if (searchInput) {
@@ -213,6 +215,10 @@ async function refreshAll(force = false) {
 
 document.addEventListener("contextmenu", (e) => {
   e.preventDefault();
+});
+
+window.addEventListener("unhandledrejection", (e) => {
+  reportUiError("unhandledrejection", e.reason);
 });
 
 setupTabs((tab) => {

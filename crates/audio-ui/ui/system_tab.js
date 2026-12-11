@@ -1,9 +1,11 @@
 import {
   bindMeterSlider,
   createMeterSlider,
+  invokeAction,
   isSliderDragging,
   openEndpointContextMenu,
   pct,
+  reportUiError,
   syncKeyedList,
   syncMuteIconButton,
 } from "./dom.js";
@@ -24,28 +26,28 @@ function buildEndpointCard(onRefresh) {
   defaultBtn.className = "btn-role btn-role-default";
   defaultBtn.textContent = "Default";
   defaultBtn.title = "Set as OS Default device (Multimedia & Console)";
-  defaultBtn.onclick = async () => {
+  defaultBtn.onclick = () => {
     const ep = card._item;
     if (!ep.is_default_multimedia) {
-      await invoke("set_default_endpoint", {
-        endpointId: ep.id,
-        role: "Multimedia",
-      });
-      await onRefresh(true);
+      invokeAction(
+        "set_default_endpoint",
+        { endpointId: ep.id, role: "Multimedia" },
+        { onRefresh }
+      );
     }
   };
   const commsBtn = document.createElement("button");
   commsBtn.className = "btn-role btn-role-comms";
   commsBtn.textContent = "Comms";
   commsBtn.title = "Set as OS Communications Default device";
-  commsBtn.onclick = async () => {
+  commsBtn.onclick = () => {
     const ep = card._item;
     if (!ep.is_default_communications) {
-      await invoke("set_default_endpoint", {
-        endpointId: ep.id,
-        role: "Communications",
-      });
-      await onRefresh(true);
+      invokeAction(
+        "set_default_endpoint",
+        { endpointId: ep.id, role: "Communications" },
+        { onRefresh }
+      );
     }
   };
   meta.append(defaultBtn, commsBtn);
@@ -62,14 +64,13 @@ function buildEndpointCard(onRefresh) {
 
   card.append(header, row);
 
-  muteBtn.onclick = async () => {
+  muteBtn.onclick = () => {
     const ep = card._item;
-    await invoke("set_endpoint_mute", {
-      flow: ep.flow,
-      endpointId: ep.id,
-      muted: !ep.muted,
-    });
-    await onRefresh(true);
+    invokeAction(
+      "set_endpoint_mute",
+      { flow: ep.flow, endpointId: ep.id, muted: !ep.muted },
+      { onRefresh }
+    );
   };
 
   bindMeterSlider({
@@ -80,11 +81,15 @@ function buildEndpointCard(onRefresh) {
     getPeakScale: (v) => (card._item?.muted ? "0" : String(v)),
     onInput: async (v) => {
       const ep = card._item;
-      await invoke("set_endpoint_volume", {
-        flow: ep.flow,
-        endpointId: ep.id,
-        volume: v,
-      });
+      try {
+        await invoke("set_endpoint_volume", {
+          flow: ep.flow,
+          endpointId: ep.id,
+          volume: v,
+        });
+      } catch (err) {
+        reportUiError("set_endpoint_volume", err, { silentToast: true });
+      }
     },
   });
 

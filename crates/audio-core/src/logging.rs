@@ -42,13 +42,28 @@ pub fn default_log_path() -> PathBuf {
     }
 }
 
-/// Initializes process-wide logging (`DEBUG` in debug builds, `WARN` in release builds).
+pub fn parse_log_level(raw: &str) -> Option<LogLevel> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "error" => Some(LogLevel::Error),
+        "warn" | "warning" => Some(LogLevel::Warn),
+        "info" => Some(LogLevel::Info),
+        "debug" => Some(LogLevel::Debug),
+        _ => None,
+    }
+}
+
+/// Initializes process-wide logging (`DEBUG` in debug builds, `INFO` in release builds,
+/// overridable via `WINSOUNDDECK_LOG`).
 pub fn init_logging(component: &'static str) {
-    let max_level = if cfg!(debug_assertions) {
+    let default_level = if cfg!(debug_assertions) {
         LogLevel::Debug
     } else {
-        LogLevel::Warn
+        LogLevel::Info
     };
+    let max_level = std::env::var("WINSOUNDDECK_LOG")
+        .ok()
+        .and_then(|v| parse_log_level(&v))
+        .unwrap_or(default_level);
     let log_path = default_log_path();
     if let Some(parent) = log_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -119,4 +134,19 @@ macro_rules! log_debug {
     ($($arg:tt)*) => {
         $crate::logging::write_log($crate::logging::LogLevel::Debug, &format!($($arg)*))
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_log_level_handles_case_and_whitespace() {
+        assert_eq!(parse_log_level("error"), Some(LogLevel::Error));
+        assert_eq!(parse_log_level(" WARN "), Some(LogLevel::Warn));
+        assert_eq!(parse_log_level("warning"), Some(LogLevel::Warn));
+        assert_eq!(parse_log_level("Info"), Some(LogLevel::Info));
+        assert_eq!(parse_log_level("DEBUG"), Some(LogLevel::Debug));
+        assert_eq!(parse_log_level("unknown"), None);
+    }
 }
