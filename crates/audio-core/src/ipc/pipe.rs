@@ -1,16 +1,12 @@
-use std::collections::{HashMap, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
-use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF,
-    ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_IO_PENDING,
+    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
     INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{
@@ -29,195 +25,10 @@ use windows::Win32::System::Threading::{
     CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
 };
 
-use crate::{DataFlow, DeviceRole};
+use super::protocol::{IpcRequest, IpcResponse};
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\winsounddeck-daemon";
 pub const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(3);
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum IpcRequest {
-    Ping,
-    GetStatus,
-    GetPeaks,
-    ListPresets,
-    ApplyPreset {
-        id: String,
-    },
-    SaveCurrentAsPreset {
-        name: String,
-    },
-    DeletePreset {
-        id: String,
-    },
-    RenamePreset {
-        id: String,
-        new_name: String,
-    },
-    ReorderPresets {
-        ids: Vec<String>,
-    },
-    ClearActivePreset,
-    SetEndpointVolume {
-        flow: DataFlow,
-        endpoint_id: String,
-        volume: f32,
-    },
-    SetEndpointMute {
-        flow: DataFlow,
-        endpoint_id: String,
-        muted: bool,
-    },
-    SetSessionMute {
-        endpoint_id: String,
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        muted: bool,
-    },
-    RouteApp {
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        flow: DataFlow,
-        endpoint_id: String,
-    },
-    StartLoopback {
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        target_endpoint_id: String,
-        volume: f32,
-    },
-    StopLoopback {
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        target_endpoint_id: String,
-    },
-    SetAppOutputVolume {
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        endpoint_id: String,
-        volume: f32,
-        finalize: bool,
-    },
-    SetAppPinned {
-        pid: u32,
-        #[serde(default)]
-        app_key: Option<String>,
-        pinned: bool,
-    },
-    ClearUnpinnedApps,
-    SetEndpointAllowed {
-        endpoint_id: String,
-        allowed: bool,
-    },
-    ForgetEndpoint {
-        endpoint_id: String,
-    },
-    SetDefaultEndpoint {
-        endpoint_id: String,
-        role: DeviceRole,
-    },
-    SetIncludeDisconnected {
-        include: bool,
-    },
-    Shutdown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EndpointStatus {
-    pub id: String,
-    pub friendly_name: String,
-    pub flow: DataFlow,
-    pub volume: f32,
-    pub muted: bool,
-    pub is_default_multimedia: bool,
-    pub is_default_communications: bool,
-    #[serde(default = "default_true")]
-    pub is_allowed: bool,
-    #[serde(default = "default_true")]
-    pub is_connected: bool,
-    #[serde(default)]
-    pub is_bluetooth: bool,
-    #[serde(default)]
-    pub last_seen: Option<u64>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionStatus {
-    pub endpoint_id: String,
-    pub pid: u32,
-    #[serde(default)]
-    pub app_key: String,
-    pub exe_name: String,
-    pub root_exe_name: String,
-    #[serde(default)]
-    pub display_name: String,
-    #[serde(default)]
-    pub is_active: bool,
-    #[serde(default)]
-    pub is_pinned: bool,
-    pub volume: f32,
-    pub muted: bool,
-    #[serde(default)]
-    pub saved_volumes: HashMap<String, f32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoopbackStatus {
-    pub pid: u32,
-    #[serde(default)]
-    pub app_key: String,
-    pub target_endpoint_id: String,
-    pub volume: f32,
-    pub muted: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DaemonStatus {
-    pub active_preset_id: Option<String>,
-    pub endpoints: Vec<EndpointStatus>,
-    pub sessions: Vec<SessionStatus>,
-    #[serde(default)]
-    pub loopbacks: Vec<LoopbackStatus>,
-    #[serde(default)]
-    pub include_disconnected: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PresetSummary {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct PeakLevels {
-    pub endpoints: HashMap<String, f32>,
-    pub sessions: HashMap<String, f32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum IpcResponse {
-    Pong,
-    Status(DaemonStatus),
-    Peaks(PeakLevels),
-    Presets {
-        active_preset_id: Option<String>,
-        presets: Vec<PresetSummary>,
-    },
-    Ok,
-    Error {
-        message: String,
-    },
-}
 
 /// Registers a Windows console control handler (`Ctrl+C`, `Ctrl+Break`, console close)
 /// that sends `IpcRequest::Shutdown` to `DEFAULT_PIPE_NAME` before exiting the process.
@@ -367,6 +178,41 @@ fn wait_overlapped(
     }
 }
 
+fn is_pipe_eof(err: &std::io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(code) if code == ERROR_BROKEN_PIPE.0 as i32 || code == ERROR_HANDLE_EOF.0 as i32
+    )
+}
+
+fn finish_overlapped(
+    pipe: HANDLE,
+    event: HANDLE,
+    overlapped: &OVERLAPPED,
+    res: windows::core::Result<()>,
+    deadline: Instant,
+    allow_eof: bool,
+) -> std::io::Result<usize> {
+    let io_res = match res {
+        Ok(()) => {
+            let mut transferred = 0u32;
+            // SAFETY: Overlapped call completed synchronously; fetch transferred count.
+            unsafe { GetOverlappedResult(pipe, overlapped, &mut transferred, false) }
+                .map(|()| transferred as usize)
+                .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))
+        }
+        Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+            wait_overlapped(pipe, event, overlapped, deadline).map(|n| n as usize)
+        }
+        Err(e) => Err(std::io::Error::from_raw_os_error(e.code().0)),
+    };
+    match io_res {
+        Ok(n) => Ok(n),
+        Err(err) if allow_eof && is_pipe_eof(&err) => Ok(0),
+        Err(err) => Err(err),
+    }
+}
+
 fn write_all_overlapped(
     pipe: HANDLE,
     event: HANDLE,
@@ -384,19 +230,7 @@ fn write_all_overlapped(
         let mut written = 0u32;
         // SAFETY: `pipe` is an overlapped handle and `overlapped` outlives the I/O call.
         let res = unsafe { WriteFile(pipe, Some(data), Some(&mut written), Some(&mut overlapped)) };
-        let n = match res {
-            Ok(()) => {
-                let mut transferred = 0u32;
-                // SAFETY: `WriteFile` completed synchronously; fetch transferred count.
-                unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, false) }
-                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
-                transferred as usize
-            }
-            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-                wait_overlapped(pipe, event, &overlapped, deadline)? as usize
-            }
-            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
-        };
+        let n = finish_overlapped(pipe, event, &overlapped, res, deadline, false)?;
         if n == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WriteZero,
@@ -433,34 +267,7 @@ fn read_line_overlapped(
                 Some(&mut overlapped),
             )
         };
-        let n = match res {
-            Ok(()) => {
-                let mut transferred = 0u32;
-                // SAFETY: `ReadFile` completed synchronously; fetch transferred count.
-                unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, false) }
-                    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
-                transferred as usize
-            }
-            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-                match wait_overlapped(pipe, event, &overlapped, deadline) {
-                    Ok(n) => n as usize,
-                    Err(io_err)
-                        if io_err.raw_os_error() == Some(ERROR_BROKEN_PIPE.0 as i32)
-                            || io_err.raw_os_error() == Some(ERROR_HANDLE_EOF.0 as i32) =>
-                    {
-                        0
-                    }
-                    Err(io_err) => return Err(io_err),
-                }
-            }
-            Err(e)
-                if e.code() == ERROR_BROKEN_PIPE.to_hresult()
-                    || e.code() == ERROR_HANDLE_EOF.to_hresult() =>
-            {
-                0
-            }
-            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0)),
-        };
+        let n = finish_overlapped(pipe, event, &overlapped, res, deadline, true)?;
         if n == 0 {
             break;
         }
@@ -471,87 +278,6 @@ fn read_line_overlapped(
     }
     String::from_utf8(bytes)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-}
-
-fn handle_pipe_connection<F>(handle: HANDLE, mut handler: F) -> bool
-where
-    F: FnMut(IpcRequest) -> (IpcResponse, bool),
-{
-    // SAFETY: `handle` is an open, connected Named Pipe handle owned by this call.
-    let mut file = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
-    let mut reader = BufReader::new(&file);
-    let mut line = String::new();
-    let should_exit = match reader.read_line(&mut line) {
-        Ok(0) => false,
-        Ok(_) => {
-            let (resp, exit) = match serde_json::from_str::<IpcRequest>(&line) {
-                Ok(req) => handler(req),
-                Err(e) => (
-                    IpcResponse::Error {
-                        message: format!("Invalid request JSON: {e}"),
-                    },
-                    false,
-                ),
-            };
-            if let Ok(mut out) = serde_json::to_string(&resp) {
-                out.push('\n');
-                let _ = file.write_all(out.as_bytes());
-                let _ = file.flush();
-            }
-            exit
-        }
-        Err(_) => false,
-    };
-
-    unsafe {
-        let _ = FlushFileBuffers(handle);
-        let _ = DisconnectNamedPipe(handle);
-    }
-    drop(file);
-    should_exit
-}
-
-fn create_and_accept_pipe(wide_name: &HSTRING) -> std::io::Result<HANDLE> {
-    let handle = unsafe {
-        CreateNamedPipeW(
-            wide_name,
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            PIPE_UNLIMITED_INSTANCES,
-            65536,
-            65536,
-            0,
-            None,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(std::io::Error::last_os_error());
-    }
-
-    let connected = unsafe { ConnectNamedPipe(handle, None) };
-    if let Err(err) = connected {
-        let last = unsafe { GetLastError() };
-        if last != ERROR_PIPE_CONNECTED {
-            let _ = unsafe { File::from_raw_handle(handle.0 as RawHandle) };
-            return Err(std::io::Error::from_raw_os_error(err.code().0));
-        }
-    }
-    Ok(handle)
-}
-
-/// Blocking Windows Named Pipe server that processes one line-delimited JSON request per connection.
-pub fn serve_named_pipe<F>(pipe_name: &str, mut handler: F) -> std::io::Result<()>
-where
-    F: FnMut(IpcRequest) -> (IpcResponse, bool),
-{
-    let wide_name = HSTRING::from(pipe_name);
-    loop {
-        let handle = create_and_accept_pipe(&wide_name)?;
-        if handle_pipe_connection(handle, &mut handler) {
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn handle_pipe_connection_overlapped<F>(
@@ -774,63 +500,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::io::{FromRawHandle, RawHandle};
+
     use super::*;
-
-    #[test]
-    fn ipc_request_round_trips_with_optional_app_key() {
-        let legacy_json = r#"{"type":"set_app_output_volume","pid":42,"endpoint_id":"ep1","volume":0.75,"finalize":true}"#;
-        let parsed: IpcRequest = serde_json::from_str(legacy_json).expect("deserialize legacy");
-        match parsed {
-            IpcRequest::SetAppOutputVolume {
-                pid,
-                app_key,
-                endpoint_id,
-                volume,
-                finalize,
-            } => {
-                assert_eq!(pid, 42);
-                assert_eq!(app_key, None);
-                assert_eq!(endpoint_id, "ep1");
-                assert!((volume - 0.75).abs() < f32::EPSILON);
-                assert!(finalize);
-            }
-            other => panic!("unexpected variant: {other:?}"),
-        }
-
-        let pinned_req = IpcRequest::SetAppPinned {
-            pid: 0,
-            app_key: Some("c:\\app.exe".to_string()),
-            pinned: true,
-        };
-        let encoded = serde_json::to_string(&pinned_req).expect("serialize");
-        let decoded: IpcRequest = serde_json::from_str(&encoded).expect("deserialize");
-        assert!(matches!(
-            decoded,
-            IpcRequest::SetAppPinned {
-                pid: 0,
-                app_key: Some(_),
-                pinned: true
-            }
-        ));
-    }
-
-    #[test]
-    fn peak_levels_response_round_trips() {
-        let mut peaks = PeakLevels::default();
-        peaks.endpoints.insert("ep-render".to_string(), 0.42);
-        peaks.sessions.insert("8484".to_string(), 0.28);
-
-        let resp = IpcResponse::Peaks(peaks);
-        let json = serde_json::to_string(&resp).expect("serialize");
-        let decoded: IpcResponse = serde_json::from_str(&json).expect("deserialize");
-        match decoded {
-            IpcResponse::Peaks(p) => {
-                assert!((p.endpoints["ep-render"] - 0.42).abs() < 1e-6);
-                assert!((p.sessions["8484"] - 0.28).abs() < 1e-6);
-            }
-            other => panic!("unexpected response: {other:?}"),
-        }
-    }
 
     #[test]
     fn send_ipc_request_with_timeout_returns_timed_out_when_server_stalls() {
@@ -871,7 +545,7 @@ mod tests {
         });
 
         ready_rx.recv().expect("server ready");
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let err = send_ipc_request_with_timeout(
             &pipe_name,
             &IpcRequest::Ping,
@@ -887,34 +561,33 @@ mod tests {
 
     #[test]
     fn send_ipc_request_with_timeout_succeeds_on_responsive_server() {
-        let pipe_name = format!(
-            r"\\.\pipe\winsounddeck-test-ok-{}",
-            std::process::id()
-        );
+        let pipe_name = format!(r"\\.\pipe\winsounddeck-test-ok-{}", std::process::id());
         let server_pipe = pipe_name.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
 
         let server = std::thread::spawn(move || {
             let _ = ready_tx.send(());
-            serve_named_pipe(&server_pipe, |req| match req {
-                IpcRequest::Ping => (IpcResponse::Pong, true),
-                other => (
-                    IpcResponse::Error {
-                        message: format!("unexpected: {other:?}"),
-                    },
-                    true,
-                ),
-            })
-            .expect("serve_named_pipe");
+            serve_named_pipe_concurrent(
+                &server_pipe,
+                1,
+                || Ok(()),
+                |_, req| match req {
+                    IpcRequest::Ping => (IpcResponse::Pong, true),
+                    other => (
+                        IpcResponse::Error {
+                            message: format!("unexpected: {other:?}"),
+                        },
+                        true,
+                    ),
+                },
+            )
+            .expect("serve_named_pipe_concurrent");
         });
 
         ready_rx.recv().expect("server ready");
-        let resp = send_ipc_request_with_timeout(
-            &pipe_name,
-            &IpcRequest::Ping,
-            Duration::from_secs(2),
-        )
-        .expect("ping should succeed");
+        let resp =
+            send_ipc_request_with_timeout(&pipe_name, &IpcRequest::Ping, Duration::from_secs(2))
+                .expect("ping should succeed");
         server.join().expect("server join");
 
         assert!(matches!(resp, IpcResponse::Pong));
@@ -922,32 +595,35 @@ mod tests {
 
     #[test]
     fn send_ipc_request_with_timeout_retries_pipe_busy_past_100ms() {
-        let pipe_name = format!(
-            r"\\.\pipe\winsounddeck-test-busy-{}",
-            std::process::id()
-        );
+        let pipe_name = format!(r"\\.\pipe\winsounddeck-test-busy-{}", std::process::id());
         let server_pipe = pipe_name.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
         let server = std::thread::spawn(move || {
             let _ = ready_tx.send(());
-            let mut count = 0usize;
-            serve_named_pipe(&server_pipe, |req| {
-                count += 1;
-                if count == 1 {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                match req {
-                    IpcRequest::Ping => (IpcResponse::Pong, count >= 2),
-                    other => (
-                        IpcResponse::Error {
-                            message: format!("unexpected: {other:?}"),
-                        },
-                        true,
-                    ),
-                }
-            })
-            .expect("serve_named_pipe");
+            let count_h = Arc::clone(&count);
+            serve_named_pipe_concurrent(
+                &server_pipe,
+                1,
+                || Ok(()),
+                move |_, req| {
+                    let n = count_h.fetch_add(1, Ordering::AcqRel) + 1;
+                    if n == 1 {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                    match req {
+                        IpcRequest::Ping => (IpcResponse::Pong, n >= 2),
+                        other => (
+                            IpcResponse::Error {
+                                message: format!("unexpected: {other:?}"),
+                            },
+                            true,
+                        ),
+                    }
+                },
+            )
+            .expect("serve_named_pipe_concurrent");
         });
 
         ready_rx.recv().expect("server ready");
@@ -956,12 +632,9 @@ mod tests {
             send_ipc_request_with_timeout(&pipe_c1, &IpcRequest::Ping, Duration::from_secs(2))
         });
         std::thread::sleep(Duration::from_millis(30));
-        let r2 = send_ipc_request_with_timeout(
-            &pipe_name,
-            &IpcRequest::Ping,
-            Duration::from_secs(2),
-        )
-        .expect("second client should wait out pipe busy and succeed");
+        let r2 =
+            send_ipc_request_with_timeout(&pipe_name, &IpcRequest::Ping, Duration::from_secs(2))
+                .expect("second client should wait out pipe busy and succeed");
         let r1 = c1.join().expect("c1 join").expect("first client succeeds");
         server.join().expect("server join");
 
@@ -1016,12 +689,9 @@ mod tests {
 
         slow_started_rx.recv().expect("slow request started");
         let fast_start = Instant::now();
-        let fast_resp = send_ipc_request_with_timeout(
-            &pipe_name,
-            &IpcRequest::Ping,
-            Duration::from_secs(2),
-        )
-        .expect("fast ping should succeed while slow request is running");
+        let fast_resp =
+            send_ipc_request_with_timeout(&pipe_name, &IpcRequest::Ping, Duration::from_secs(2))
+                .expect("fast ping should succeed while slow request is running");
         let fast_elapsed = fast_start.elapsed();
         assert!(matches!(fast_resp, IpcResponse::Pong));
         assert!(
