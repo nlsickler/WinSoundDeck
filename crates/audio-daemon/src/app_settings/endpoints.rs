@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,6 +7,36 @@ use audio_core::ipc::EndpointStatus;
 use super::{AppSettingsStore, KnownEndpoint};
 
 impl AppSettingsStore {
+    /// Resolves `saved_id` against `active_endpoints` `(id, friendly_name)` pairs,
+    /// falling back to case-insensitive `friendly_name` matching from `known_endpoints`
+    /// when Windows assigns a new GUID after USB port changes or Bluetooth re-pairing.
+    pub fn resolve_endpoint_id<'a, I>(
+        saved_id: &str,
+        active_endpoints: I,
+        known_endpoints: &HashMap<String, KnownEndpoint>,
+    ) -> Option<String>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let mut fallback_match: Option<String> = None;
+        let known_name = known_endpoints
+            .get(saved_id)
+            .map(|k| k.friendly_name.as_str());
+        for (id, friendly_name) in active_endpoints {
+            if id == saved_id {
+                return Some(id.to_string());
+            }
+            if fallback_match.is_none() {
+                if let Some(target_name) = known_name {
+                    if friendly_name.eq_ignore_ascii_case(target_name) {
+                        fallback_match = Some(id.to_string());
+                    }
+                }
+            }
+        }
+        fallback_match
+    }
+
     pub fn apply_allowed_flags(&self, endpoints: &mut [EndpointStatus]) {
         for ep in endpoints {
             ep.is_allowed = match self.allowed_endpoints {
@@ -208,5 +239,47 @@ mod tests {
         assert!(!store.known_endpoints.contains_key("ep-unplugged-new"));
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn resolve_endpoint_id_falls_back_to_known_friendly_name_when_guid_changes() {
+        let mut known = std::collections::HashMap::new();
+        known.insert(
+            "ep-old-guid".to_string(),
+            KnownEndpoint {
+                friendly_name: "Headphones (Zone Vibe 100)".to_string(),
+                flow: DataFlow::Render,
+                is_bluetooth: true,
+                last_seen: Some(100),
+            },
+        );
+
+        // Exact GUID match wins when present.
+        let active_exact = [
+            ("ep-old-guid", "Headphones (Zone Vibe 100)"),
+            ("ep-other", "Speakers (Realtek(R) Audio)"),
+        ];
+        assert_eq!(
+            AppSettingsStore::resolve_endpoint_id("ep-old-guid", active_exact, &known).as_deref(),
+            Some("ep-old-guid")
+        );
+
+        // When Windows assigns a new GUID to the same device name, fall back by friendly_name.
+        let active_repaired = [
+            ("ep-other", "Speakers (Realtek(R) Audio)"),
+            ("ep-new-guid", "headphones (zone vibe 100)"),
+        ];
+        assert_eq!(
+            AppSettingsStore::resolve_endpoint_id("ep-old-guid", active_repaired, &known)
+                .as_deref(),
+            Some("ep-new-guid")
+        );
+
+        // Unknown GUID with no matching friendly_name returns None.
+        let active_unrelated = [("ep-other", "Speakers (Realtek(R) Audio)")];
+        assert_eq!(
+            AppSettingsStore::resolve_endpoint_id("ep-old-guid", active_unrelated, &known),
+            None
+        );
     }
 }

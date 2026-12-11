@@ -263,10 +263,28 @@ impl AppSettingsStore {
             return;
         };
 
-        if let Some(ref ep_id) = settings.primary_endpoint_id {
+        let active_eps = enumerator.list_active_endpoints(DataFlow::Render).ok();
+
+        if let Some(ref saved_ep_id) = settings.primary_endpoint_id {
+            let resolved_primary = active_eps
+                .as_deref()
+                .and_then(|eps| {
+                    Self::resolve_endpoint_id(
+                        saved_ep_id,
+                        eps.iter().map(|e| (e.id.as_str(), e.friendly_name.as_str())),
+                        &self.known_endpoints,
+                    )
+                })
+                .unwrap_or_else(|| saved_ep_id.clone());
             if let Ok(ap) = AppPolicyClient::new() {
-                let _ = ap.set_app_endpoint(pid, DataFlow::Render, DeviceRole::Console, ep_id);
-                let _ = ap.set_app_endpoint(pid, DataFlow::Render, DeviceRole::Multimedia, ep_id);
+                let _ =
+                    ap.set_app_endpoint(pid, DataFlow::Render, DeviceRole::Console, &resolved_primary);
+                let _ = ap.set_app_endpoint(
+                    pid,
+                    DataFlow::Render,
+                    DeviceRole::Multimedia,
+                    &resolved_primary,
+                );
             }
         }
 
@@ -276,9 +294,9 @@ impl AppSettingsStore {
             .and_then(|ep_id| settings.output_volumes.get(ep_id).copied())
             .or(settings.volume);
 
-        if let Ok(eps) = enumerator.list_active_endpoints(DataFlow::Render) {
+        if let Some(ref eps) = active_eps {
             if target_vol.is_some() || settings.muted.is_some() {
-                for ep in &eps {
+                for ep in eps {
                     if let Ok(sessions) = ep.sessions() {
                         for s in sessions {
                             if s.pid == pid {
@@ -295,15 +313,22 @@ impl AppSettingsStore {
             }
 
             for sec in &settings.secondary_outputs {
-                if loopbacks.contains(pid, &sec.endpoint_id) {
+                let Some(resolved_sec_id) = Self::resolve_endpoint_id(
+                    &sec.endpoint_id,
+                    eps.iter().map(|e| (e.id.as_str(), e.friendly_name.as_str())),
+                    &self.known_endpoints,
+                ) else {
+                    continue;
+                };
+                if loopbacks.contains(pid, &resolved_sec_id) {
                     continue;
                 }
-                if let Some(ep) = eps.iter().find(|e| e.id == sec.endpoint_id) {
+                if let Some(ep) = eps.iter().find(|e| e.id == resolved_sec_id) {
                     let vol = sec.volume.clamp(0.0, 1.0);
                     if let Ok(handle) = LoopbackTee::start(pid, ep, vol) {
                         loopbacks.insert_started(
                             pid,
-                            sec.endpoint_id.clone(),
+                            resolved_sec_id,
                             handle,
                             vol,
                             sec.muted,
