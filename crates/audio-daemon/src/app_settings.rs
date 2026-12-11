@@ -203,6 +203,7 @@ impl AppSettingsStore {
                 continue;
             }
             let prev = self.known_endpoints.get(&ep.id);
+            let is_new = prev.is_none();
             let metadata_changed = prev
                 .map(|p| {
                     p.friendly_name != ep.friendly_name
@@ -214,6 +215,18 @@ impl AppSettingsStore {
                 .and_then(|p| p.last_seen)
                 .map(|ts| now.saturating_sub(ts) >= 60)
                 .unwrap_or(true);
+            if is_new {
+                if let Some(ref mut allowed) = self.allowed_endpoints {
+                    if allowed.insert(ep.id.clone()) {
+                        audio_core::log_info!(
+                            "Auto-allowing newly connected endpoint '{}' ({})",
+                            ep.friendly_name,
+                            ep.id
+                        );
+                        changed = true;
+                    }
+                }
+            }
             if metadata_changed || stale_ts {
                 self.known_endpoints.insert(
                     ep.id.clone(),
@@ -653,6 +666,77 @@ mod tests {
         assert!(!store.migrate_orphaned_pin_if_needed(new_key, Some("App.exe"), &path));
         assert_eq!(store.apps[new_key].volume, Some(0.9));
         assert!(store.apps.contains_key(old_unpinned));
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn test_endpoint(id: &str, friendly_name: &str, is_connected: bool) -> EndpointStatus {
+        EndpointStatus {
+            id: id.to_string(),
+            friendly_name: friendly_name.to_string(),
+            flow: DataFlow::Render,
+            volume: 1.0,
+            muted: false,
+            is_default_multimedia: false,
+            is_default_communications: false,
+            is_allowed: true,
+            is_connected,
+            is_bluetooth: false,
+            last_seen: None,
+        }
+    }
+
+    #[test]
+    fn remember_known_endpoints_marks_newly_connected_device_allowed_but_keeps_hidden_device_hidden() {
+        let path = temp_settings_path("new_device_visible");
+        let mut store = AppSettingsStore {
+            allowed_endpoints: Some(["ep-existing".to_string()].into_iter().collect()),
+            ..Default::default()
+        };
+        store.known_endpoints.insert(
+            "ep-existing".to_string(),
+            KnownEndpoint {
+                friendly_name: "Existing".to_string(),
+                flow: DataFlow::Render,
+                is_bluetooth: false,
+                last_seen: Some(100),
+            },
+        );
+        store.known_endpoints.insert(
+            "ep-hidden".to_string(),
+            KnownEndpoint {
+                friendly_name: "Previously Hidden".to_string(),
+                flow: DataFlow::Render,
+                is_bluetooth: false,
+                last_seen: Some(100),
+            },
+        );
+
+        let eps = vec![
+            test_endpoint("ep-existing", "Existing", true),
+            test_endpoint("ep-hidden", "Previously Hidden", true),
+            test_endpoint("ep-brand-new", "New USB DAC", true),
+            test_endpoint("ep-unplugged-new", "Stereo Mix", false),
+        ];
+
+        store.remember_known_endpoints(&eps, &path);
+
+        let allowed = store.allowed_endpoints.as_ref().expect("allowlist present");
+        assert!(allowed.contains("ep-existing"));
+        assert!(
+            allowed.contains("ep-brand-new"),
+            "newly connected device should be auto-marked visible"
+        );
+        assert!(
+            !allowed.contains("ep-hidden"),
+            "previously hidden device must stay hidden on reconnect"
+        );
+        assert!(
+            !allowed.contains("ep-unplugged-new"),
+            "disconnected/disabled device must not be auto-marked visible"
+        );
+        assert!(store.known_endpoints.contains_key("ep-brand-new"));
+        assert!(!store.known_endpoints.contains_key("ep-unplugged-new"));
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

@@ -80,7 +80,7 @@ pub fn handle_request(
         IpcRequest::GetStatus => {
             let mut guard = state.lock().expect("state lock");
             match build_daemon_status(enumerator, &guard) {
-                Ok(status) => {
+                Ok(mut status) => {
                     let path = guard.app_settings_path.clone();
                     guard
                         .app_settings
@@ -88,6 +88,11 @@ pub fn handle_request(
                     guard
                         .app_settings
                         .remember_known_endpoints(&status.endpoints, &path);
+                    if let Some(ref set) = guard.app_settings.allowed_endpoints {
+                        for ep in &mut status.endpoints {
+                            ep.is_allowed = set.contains(&ep.id);
+                        }
+                    }
                     (IpcResponse::Status(status), false)
                 }
                 Err(e) => (
