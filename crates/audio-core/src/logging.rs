@@ -90,7 +90,11 @@ pub fn write_log(level: LogLevel, msg: &str) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let line = format!("[{secs}] [{}] [{}] {msg}\n", level.as_str(), guard.component);
+    let line = format!(
+        "[{secs}] [{}] [{}] {msg}\n",
+        level.as_str(),
+        guard.component
+    );
 
     eprint!("{line}");
 

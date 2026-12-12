@@ -190,7 +190,8 @@ impl SessionNotificationGuard {
         manager: IAudioSessionManager2,
         tx: Sender<AudioEvent>,
     ) -> Result<Self> {
-        let client: IAudioSessionNotification = SessionNotificationClient { endpoint_id, tx }.into();
+        let client: IAudioSessionNotification =
+            SessionNotificationClient { endpoint_id, tx }.into();
         unsafe { manager.RegisterSessionNotification(&client)? };
         // WASAPI requires enumerating existing sessions once to arm `OnSessionCreated` callbacks.
         let _ = unsafe { manager.GetSessionEnumerator()? };

@@ -247,11 +247,7 @@ pub async fn set_app_output_volume(
 }
 
 #[tauri::command]
-pub async fn set_app_pinned(
-    pid: u32,
-    app_key: Option<String>,
-    pinned: bool,
-) -> Result<(), String> {
+pub async fn set_app_pinned(pid: u32, app_key: Option<String>, pinned: bool) -> Result<(), String> {
     ipc_ok(IpcRequest::SetAppPinned {
         pid,
         app_key,

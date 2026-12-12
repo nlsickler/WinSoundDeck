@@ -112,10 +112,7 @@ mod tests {
 
     #[test]
     fn percent_encode_query_escapes_reserved_and_whitespace() {
-        assert_eq!(
-            percent_encode_query("a b&c=1\n"),
-            "a%20b%26c%3D1%0A"
-        );
+        assert_eq!(percent_encode_query("a b&c=1\n"), "a%20b%26c%3D1%0A");
         assert_eq!(percent_encode_query("v0.9.0-rc_1~"), "v0.9.0-rc_1~");
     }
 

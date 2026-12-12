@@ -16,7 +16,6 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Console::{
     SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -24,6 +23,7 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{
     CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
 };
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 use super::protocol::{IpcRequest, IpcResponse};
 
@@ -34,7 +34,10 @@ pub const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(3);
 /// that sends `IpcRequest::Shutdown` to `DEFAULT_PIPE_NAME` before exiting the process.
 pub fn install_ctrl_c_daemon_shutdown() {
     unsafe extern "system" fn handler(ctrl_type: u32) -> windows::Win32::Foundation::BOOL {
-        if matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
+        if matches!(
+            ctrl_type,
+            CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT
+        ) {
             let _ = send_ipc_request(DEFAULT_PIPE_NAME, &IpcRequest::Shutdown);
             std::process::exit(0);
         }
@@ -221,8 +224,7 @@ fn write_all_overlapped(
 ) -> std::io::Result<()> {
     while !data.is_empty() {
         // SAFETY: `event` is a valid manual-reset event handle.
-        unsafe { ResetEvent(event) }
-            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        unsafe { ResetEvent(event) }.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
         let mut overlapped = OVERLAPPED {
             hEvent: event,
             ..Default::default()
@@ -242,17 +244,12 @@ fn write_all_overlapped(
     Ok(())
 }
 
-fn read_line_overlapped(
-    pipe: HANDLE,
-    event: HANDLE,
-    deadline: Instant,
-) -> std::io::Result<String> {
+fn read_line_overlapped(pipe: HANDLE, event: HANDLE, deadline: Instant) -> std::io::Result<String> {
     let mut bytes = Vec::with_capacity(256);
     let mut chunk = [0u8; 4096];
     loop {
         // SAFETY: `event` is a valid manual-reset event handle.
-        unsafe { ResetEvent(event) }
-            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+        unsafe { ResetEvent(event) }.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
         let mut overlapped = OVERLAPPED {
             hEvent: event,
             ..Default::default()
@@ -276,15 +273,10 @@ fn read_line_overlapped(
             break;
         }
     }
-    String::from_utf8(bytes)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-fn handle_pipe_connection_overlapped<F>(
-    pipe: OwnedHandle,
-    event: HANDLE,
-    mut handler: F,
-) -> bool
+fn handle_pipe_connection_overlapped<F>(pipe: OwnedHandle, event: HANDLE, mut handler: F) -> bool
 where
     F: FnMut(IpcRequest) -> (IpcResponse, bool),
 {
@@ -508,10 +500,7 @@ mod tests {
 
     #[test]
     fn send_ipc_request_with_timeout_returns_timed_out_when_server_stalls() {
-        let pipe_name = format!(
-            r"\\.\pipe\winsounddeck-test-timeout-{}",
-            std::process::id()
-        );
+        let pipe_name = format!(r"\\.\pipe\winsounddeck-test-timeout-{}", std::process::id());
         let wide_name = HSTRING::from(pipe_name.as_str());
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -699,7 +688,10 @@ mod tests {
             "fast request was blocked by slow request: {fast_elapsed:?}"
         );
 
-        let slow_resp = slow_client.join().expect("slow client join").expect("slow ok");
+        let slow_resp = slow_client
+            .join()
+            .expect("slow client join")
+            .expect("slow ok");
         assert!(matches!(slow_resp, IpcResponse::Ok));
 
         let shutdown_resp = send_ipc_request_with_timeout(

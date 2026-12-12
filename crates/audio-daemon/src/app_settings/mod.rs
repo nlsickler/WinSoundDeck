@@ -111,11 +111,15 @@ impl AppSettingsStore {
     }
 
     pub fn resolve_key(pid: u32, app_key: Option<&str>) -> Option<String> {
-        Self::key_for_pid(pid)
-            .or_else(|| app_key.filter(|k| !k.is_empty()).map(|k| k.to_string()))
+        Self::key_for_pid(pid).or_else(|| app_key.filter(|k| !k.is_empty()).map(|k| k.to_string()))
     }
 
-    pub fn upsert_for_pid(&mut self, pid: u32, path: &Path, f: impl FnOnce(&mut AppPersistentSettings)) {
+    pub fn upsert_for_pid(
+        &mut self,
+        pid: u32,
+        path: &Path,
+        f: impl FnOnce(&mut AppPersistentSettings),
+    ) {
         self.upsert_by_key_or_pid(pid, None, path, f);
     }
 
@@ -223,7 +227,11 @@ impl AppSettingsStore {
                     .root_exe_name
                     .as_deref()
                     .filter(|r| !r.is_empty())
-                    .or_else(|| Path::new(old_key.as_str()).file_name().and_then(|n| n.to_str()))
+                    .or_else(|| {
+                        Path::new(old_key.as_str())
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                    })
                     .map(str::to_ascii_lowercase);
                 candidate_root.as_deref() == Some(target_root.as_str())
                     && !Path::new(old_key.as_str()).is_file()
@@ -271,14 +279,19 @@ impl AppSettingsStore {
                 .and_then(|eps| {
                     Self::resolve_endpoint_id(
                         saved_ep_id,
-                        eps.iter().map(|e| (e.id.as_str(), e.friendly_name.as_str())),
+                        eps.iter()
+                            .map(|e| (e.id.as_str(), e.friendly_name.as_str())),
                         &self.known_endpoints,
                     )
                 })
                 .unwrap_or_else(|| saved_ep_id.clone());
             if let Ok(ap) = AppPolicyClient::new() {
-                let _ =
-                    ap.set_app_endpoint(pid, DataFlow::Render, DeviceRole::Console, &resolved_primary);
+                let _ = ap.set_app_endpoint(
+                    pid,
+                    DataFlow::Render,
+                    DeviceRole::Console,
+                    &resolved_primary,
+                );
                 let _ = ap.set_app_endpoint(
                     pid,
                     DataFlow::Render,
@@ -315,7 +328,8 @@ impl AppSettingsStore {
             for sec in &settings.secondary_outputs {
                 let Some(resolved_sec_id) = Self::resolve_endpoint_id(
                     &sec.endpoint_id,
-                    eps.iter().map(|e| (e.id.as_str(), e.friendly_name.as_str())),
+                    eps.iter()
+                        .map(|e| (e.id.as_str(), e.friendly_name.as_str())),
                     &self.known_endpoints,
                 ) else {
                     continue;
@@ -326,14 +340,7 @@ impl AppSettingsStore {
                 if let Some(ep) = eps.iter().find(|e| e.id == resolved_sec_id) {
                     let vol = sec.volume.clamp(0.0, 1.0);
                     if let Ok(handle) = LoopbackTee::start(pid, ep, vol) {
-                        loopbacks.insert_started(
-                            pid,
-                            resolved_sec_id,
-                            handle,
-                            vol,
-                            sec.muted,
-                            1.0,
-                        );
+                        loopbacks.insert_started(pid, resolved_sec_id, handle, vol, sec.muted, 1.0);
                     }
                 }
             }
@@ -486,8 +493,7 @@ mod tests {
             },
         );
 
-        let migrated =
-            store.migrate_orphaned_pin_if_needed(new_key, Some("discord.exe"), &path);
+        let migrated = store.migrate_orphaned_pin_if_needed(new_key, Some("discord.exe"), &path);
         assert!(migrated);
         assert!(!store.apps.contains_key(old_key));
         let moved = store.apps.get(new_key).expect("migrated entry");
@@ -526,8 +532,7 @@ mod tests {
             },
         );
 
-        let migrated =
-            store.migrate_orphaned_pin_if_needed(new_key, Some("Discord.exe"), &path);
+        let migrated = store.migrate_orphaned_pin_if_needed(new_key, Some("Discord.exe"), &path);
         assert!(!migrated);
         assert!(store.apps.contains_key(&old_key));
         assert!(!store.apps.contains_key(new_key));

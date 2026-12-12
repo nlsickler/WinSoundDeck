@@ -155,7 +155,9 @@ pub(super) fn handle_apply_preset(
                         .unwrap_or(false)
             }) {
                 for &role in &target.default_roles {
-                    guard.default_endpoints.insert((target.flow, role), ep.id.clone());
+                    guard
+                        .default_endpoints
+                        .insert((target.flow, role), ep.id.clone());
                 }
             }
         }
@@ -172,8 +174,8 @@ pub(super) fn handle_apply_preset(
                         if s.pid == 0 {
                             continue;
                         }
-                        let root = resolve_root_exe_name(s.pid)
-                            .unwrap_or_else(|| s.exe_name.clone());
+                        let root =
+                            resolve_root_exe_name(s.pid).unwrap_or_else(|| s.exe_name.clone());
                         if s.exe_name.to_lowercase() == needle || root.to_lowercase() == needle {
                             let vol = s.volume().unwrap_or(1.0);
                             if s.is_active || matched_pid.is_none() {
@@ -233,7 +235,11 @@ pub(super) fn handle_save_current_as_preset(
         let def_console = cached_defaults
             .get(&(flow, DeviceRole::Console))
             .cloned()
-            .or_else(|| enumerator.default_endpoint_id(flow, DeviceRole::Console).ok());
+            .or_else(|| {
+                enumerator
+                    .default_endpoint_id(flow, DeviceRole::Console)
+                    .ok()
+            });
         let def_mm = cached_defaults
             .get(&(flow, DeviceRole::Multimedia))
             .cloned()
@@ -276,8 +282,8 @@ pub(super) fn handle_save_current_as_preset(
                         if s.pid == 0 {
                             continue;
                         }
-                        let root = resolve_root_exe_name(s.pid)
-                            .unwrap_or_else(|| s.exe_name.clone());
+                        let root =
+                            resolve_root_exe_name(s.pid).unwrap_or_else(|| s.exe_name.clone());
                         let lower = root.to_ascii_lowercase();
                         if matches!(lower.as_str(), "audio-daemon.exe" | "audio-ui.exe") {
                             continue;
@@ -367,7 +373,6 @@ pub(super) fn handle_save_current_as_preset(
     log_info!("SaveCurrentAsPreset(id={id}, name='{name}')");
     ipc_ok(res)
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -181,9 +181,7 @@ impl<'a> PresetEngine<'a> {
             for &role in &target.default_roles {
                 let orig_id = self.enumerator.default_endpoint_id(target.flow, role).ok();
                 if let Some(ref id) = orig_id {
-                    snapshot
-                        .default_roles
-                        .push((role, target.flow, id.clone()));
+                    snapshot.default_roles.push((role, target.flow, id.clone()));
                 }
                 if !should_apply_default_endpoint(orig_id.as_deref(), &ep.id) {
                     continue;
@@ -231,8 +229,7 @@ impl<'a> PresetEngine<'a> {
                         if let Some((vol, muted)) =
                             resolve_rule_for_app(target, &session.exe_name, &root)
                         {
-                            if let (Ok(orig_v), Ok(orig_m)) =
-                                (session.volume(), session.is_muted())
+                            if let (Ok(orig_v), Ok(orig_m)) = (session.volume(), session.is_muted())
                             {
                                 snapshot.session_volumes.push((
                                     target.flow,
@@ -269,8 +266,8 @@ impl<'a> PresetEngine<'a> {
                 for ep in pool {
                     if let Ok(sessions) = ep.sessions() {
                         for s in sessions {
-                            let root = resolve_root_exe_name(s.pid)
-                                .unwrap_or_else(|| s.exe_name.clone());
+                            let root =
+                                resolve_root_exe_name(s.pid).unwrap_or_else(|| s.exe_name.clone());
                             if s.exe_name.to_lowercase() == needle || root.to_lowercase() == needle
                             {
                                 let roles = if route.roles.is_empty() {
@@ -282,12 +279,9 @@ impl<'a> PresetEngine<'a> {
                                     if let Ok(orig_swd) =
                                         app_policy.get_app_endpoint(s.pid, route.flow, role)
                                     {
-                                        snapshot.app_routes.push((
-                                            s.pid,
-                                            route.flow,
-                                            role,
-                                            orig_swd,
-                                        ));
+                                        snapshot
+                                            .app_routes
+                                            .push((s.pid, route.flow, role, orig_swd));
                                     }
                                     if let Err(e) = app_policy.set_app_endpoint(
                                         s.pid,
@@ -350,7 +344,10 @@ impl<'a> PresetEngine<'a> {
     }
 }
 
-fn should_apply_default_endpoint(current_default_id: Option<&str>, target_endpoint_id: &str) -> bool {
+fn should_apply_default_endpoint(
+    current_default_id: Option<&str>,
+    target_endpoint_id: &str,
+) -> bool {
     current_default_id != Some(target_endpoint_id)
 }
 
@@ -398,7 +395,8 @@ fn match_endpoint<'a>(
     pattern: Option<&str>,
 ) -> Option<&'a AudioEndpoint> {
     let idx = match_endpoint_index(
-        pool.iter().map(|ep| (ep.id.as_str(), ep.friendly_name.as_str())),
+        pool.iter()
+            .map(|ep| (ep.id.as_str(), ep.friendly_name.as_str())),
         endpoint_id,
         pattern,
     )?;

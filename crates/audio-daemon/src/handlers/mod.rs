@@ -188,16 +188,18 @@ pub fn handle_request(
             let res = if pid == 0 {
                 Ok(())
             } else {
-                enumerator.list_active_endpoints(DataFlow::Render).and_then(|eps| {
-                    if let Some(ep) = eps.into_iter().find(|e| e.id == endpoint_id) {
-                        for s in ep.sessions()? {
-                            if s.pid == pid {
-                                s.set_mute(muted)?;
+                enumerator
+                    .list_active_endpoints(DataFlow::Render)
+                    .and_then(|eps| {
+                        if let Some(ep) = eps.into_iter().find(|e| e.id == endpoint_id) {
+                            for s in ep.sessions()? {
+                                if s.pid == pid {
+                                    s.set_mute(muted)?;
+                                }
                             }
                         }
-                    }
-                    Ok(())
-                })
+                        Ok(())
+                    })
             };
             if res.is_ok() {
                 if let Ok(mut guard) = state.lock() {
@@ -205,17 +207,14 @@ pub fn handle_request(
                         guard.loopbacks.set_mute_for_pid(pid, muted);
                     }
                     let path = guard.app_settings_path.clone();
-                    guard.app_settings.upsert_by_key_or_pid(
-                        pid,
-                        app_key.as_deref(),
-                        &path,
-                        |s| {
+                    guard
+                        .app_settings
+                        .upsert_by_key_or_pid(pid, app_key.as_deref(), &path, |s| {
                             s.muted = Some(muted);
                             for sec in &mut s.secondary_outputs {
                                 sec.muted = if muted { true } else { sec.volume <= 0.0 };
                             }
-                        },
-                    );
+                        });
                 }
             }
             ipc_ok(res)

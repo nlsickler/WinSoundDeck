@@ -3,8 +3,8 @@ use std::sync::mpsc::Sender;
 use windows::core::{Interface, GUID};
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
-    IMMDevice, ISimpleAudioVolume,
+    AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, ISimpleAudioVolume,
 };
 use windows::Win32::System::Com::CLSCTX_ALL;
 

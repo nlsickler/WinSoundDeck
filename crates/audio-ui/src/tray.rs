@@ -32,13 +32,8 @@ pub fn build_tray_menu_with_presets(
                 } else {
                     p.name
                 };
-                let item = MenuItem::with_id(
-                    app,
-                    format!("preset:{}", p.id),
-                    label,
-                    true,
-                    None::<&str>,
-                )?;
+                let item =
+                    MenuItem::with_id(app, format!("preset:{}", p.id), label, true, None::<&str>)?;
                 items.push(Box::new(item));
             }
         }

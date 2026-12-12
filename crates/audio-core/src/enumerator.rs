@@ -93,7 +93,10 @@ impl AudioEnumerator {
 
     /// Returns the endpoint ID of the current OS default device for `flow` and `role`.
     pub fn default_endpoint_id(&self, flow: DataFlow, role: DeviceRole) -> Result<String> {
-        let device = unsafe { self.inner.GetDefaultAudioEndpoint(flow.into(), role.into())? };
+        let device = unsafe {
+            self.inner
+                .GetDefaultAudioEndpoint(flow.into(), role.into())?
+        };
         read_device_id(&device)
     }
 
@@ -138,9 +141,7 @@ fn is_orphaned_device_error(err: &windows::core::Error) -> bool {
 
 pub(crate) fn endpoint_state_mask(include_disconnected: bool) -> DEVICE_STATE {
     if include_disconnected {
-        DEVICE_STATE(
-            DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_DISABLED.0 | DEVICE_STATE_UNPLUGGED.0,
-        )
+        DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_DISABLED.0 | DEVICE_STATE_UNPLUGGED.0)
     } else {
         DEVICE_STATE_ACTIVE
     }

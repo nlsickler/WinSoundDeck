@@ -110,11 +110,9 @@ pub(super) fn handle_start_loopback(
             }
             if let Ok(mut guard) = state.lock() {
                 let path = guard.app_settings_path.clone();
-                guard.app_settings.upsert_by_key_or_pid(
-                    pid,
-                    app_key.as_deref(),
-                    &path,
-                    |s| {
+                guard
+                    .app_settings
+                    .upsert_by_key_or_pid(pid, app_key.as_deref(), &path, |s| {
                         s.output_volumes.insert(target_endpoint_id.clone(), vol);
                         if let Some(existing) = s
                             .secondary_outputs
@@ -130,8 +128,7 @@ pub(super) fn handle_start_loopback(
                                 muted: vol <= 0.0,
                             });
                         }
-                    },
-                );
+                    });
             }
             (IpcResponse::Ok, false)
         }
@@ -213,7 +210,10 @@ mod tests {
     #[test]
     fn select_promotion_candidate_requires_finalize_and_zero_primary() {
         let secs = vec![("ep-sec".to_string(), 0.6)];
-        assert_eq!(select_promotion_candidate("ep-pri", 0.0, &secs, false), None);
+        assert_eq!(
+            select_promotion_candidate("ep-pri", 0.0, &secs, false),
+            None
+        );
         assert_eq!(select_promotion_candidate("ep-pri", 0.1, &secs, true), None);
         assert_eq!(
             select_promotion_candidate("ep-pri", 0.0, &secs, true),

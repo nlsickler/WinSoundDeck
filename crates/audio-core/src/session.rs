@@ -221,8 +221,15 @@ fn read_pe_file_description(exe_path: &str) -> Option<String> {
     let mut trans_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
     let mut trans_len = 0u32;
     // SAFETY: `buf` holds the version resource block populated by `GetFileVersionInfoW`.
-    if unsafe { VerQueryValueW(buf.as_ptr().cast(), &trans_key, &mut trans_ptr, &mut trans_len) }
-        .as_bool()
+    if unsafe {
+        VerQueryValueW(
+            buf.as_ptr().cast(),
+            &trans_key,
+            &mut trans_ptr,
+            &mut trans_len,
+        )
+    }
+    .as_bool()
         && !trans_ptr.is_null()
         && trans_len >= 4
     {
@@ -231,8 +238,14 @@ fn read_pe_file_description(exe_path: &str) -> Option<String> {
     }
 
     let sub_blocks = [
-        format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", lang_cp.0, lang_cp.1),
-        format!(r"\StringFileInfo\{:04x}{:04x}\ProductName", lang_cp.0, lang_cp.1),
+        format!(
+            r"\StringFileInfo\{:04x}{:04x}\FileDescription",
+            lang_cp.0, lang_cp.1
+        ),
+        format!(
+            r"\StringFileInfo\{:04x}{:04x}\ProductName",
+            lang_cp.0, lang_cp.1
+        ),
         r"\StringFileInfo\040904b0\FileDescription".to_string(),
         r"\StringFileInfo\040904b0\ProductName".to_string(),
     ];
@@ -246,11 +259,12 @@ fn read_pe_file_description(exe_path: &str) -> Option<String> {
             && !val_ptr.is_null()
             && val_len > 1
         {
-            let wide = unsafe {
-                std::slice::from_raw_parts(val_ptr.cast::<u16>(), val_len as usize)
-            };
+            let wide =
+                unsafe { std::slice::from_raw_parts(val_ptr.cast::<u16>(), val_len as usize) };
             let trimmed_len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-            let text = String::from_utf16_lossy(&wide[..trimmed_len]).trim().to_string();
+            let text = String::from_utf16_lossy(&wide[..trimmed_len])
+                .trim()
+                .to_string();
             if !text.is_empty() {
                 return Some(text);
             }

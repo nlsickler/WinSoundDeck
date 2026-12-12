@@ -49,7 +49,9 @@ pub fn merge_daemon_state(mut status: DaemonStatus, state: &DaemonState) -> Daem
     status.include_disconnected = state.app_settings.include_disconnected;
 
     merge_known_offline_endpoints(&mut status.endpoints, &state.app_settings.known_endpoints);
-    state.app_settings.apply_allowed_flags(&mut status.endpoints);
+    state
+        .app_settings
+        .apply_allowed_flags(&mut status.endpoints);
 
     for ep in &mut status.endpoints {
         if ep.last_seen.is_none() {
@@ -213,10 +215,30 @@ pub fn collect_raw_status(
     active_preset_id: Option<String>,
     default_endpoints: &HashMap<(DataFlow, DeviceRole), String>,
 ) -> audio_core::Result<DaemonStatus> {
-    let def_render_mm = resolve_default(enumerator, default_endpoints, DataFlow::Render, DeviceRole::Multimedia);
-    let def_render_comm = resolve_default(enumerator, default_endpoints, DataFlow::Render, DeviceRole::Communications);
-    let def_cap_mm = resolve_default(enumerator, default_endpoints, DataFlow::Capture, DeviceRole::Multimedia);
-    let def_cap_comm = resolve_default(enumerator, default_endpoints, DataFlow::Capture, DeviceRole::Communications);
+    let def_render_mm = resolve_default(
+        enumerator,
+        default_endpoints,
+        DataFlow::Render,
+        DeviceRole::Multimedia,
+    );
+    let def_render_comm = resolve_default(
+        enumerator,
+        default_endpoints,
+        DataFlow::Render,
+        DeviceRole::Communications,
+    );
+    let def_cap_mm = resolve_default(
+        enumerator,
+        default_endpoints,
+        DataFlow::Capture,
+        DeviceRole::Multimedia,
+    );
+    let def_cap_comm = resolve_default(
+        enumerator,
+        default_endpoints,
+        DataFlow::Capture,
+        DeviceRole::Communications,
+    );
 
     let mut endpoints = Vec::new();
     let mut sessions_by_pid: HashMap<u32, (bool, SessionStatus)> = HashMap::new();

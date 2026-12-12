@@ -91,7 +91,9 @@ mod raw {
     // SAFETY: Undocumented `Windows.Media.Internal.AudioPolicyConfig` (Win10 21H1+ / Win11).
     // Layout: 3 IUnknown + 3 IInspectable + 19 internal slots -> Set(25), Get(26), ClearAll(27).
     #[windows_core::interface("ab3d4648-e242-459f-b02f-541c70306324")]
-    pub(super) unsafe trait IAudioPolicyConfigFactoryV2: windows_core::IUnknown {
+    pub(super) unsafe trait IAudioPolicyConfigFactoryV2:
+        windows_core::IUnknown
+    {
         fn _inspectable0(&self) -> HRESULT;
         fn _inspectable1(&self) -> HRESULT;
         fn _inspectable2(&self) -> HRESULT;
@@ -134,7 +136,9 @@ mod raw {
     // SAFETY: Undocumented `Windows.Media.Internal.AudioPolicyConfig` (Win10 1803..20H2).
     // Layout: 3 IUnknown + 3 IInspectable + 19 internal slots -> Set(25), Get(26), ClearAll(27).
     #[windows_core::interface("2a59116d-6c4f-45e0-a74f-707e3fef9258")]
-    pub(super) unsafe trait IAudioPolicyConfigFactoryV1: windows_core::IUnknown {
+    pub(super) unsafe trait IAudioPolicyConfigFactoryV1:
+        windows_core::IUnknown
+    {
         fn _inspectable0(&self) -> HRESULT;
         fn _inspectable1(&self) -> HRESULT;
         fn _inspectable2(&self) -> HRESULT;
@@ -273,7 +277,8 @@ pub struct AppPolicyClient {
 impl AppPolicyClient {
     pub fn new() -> Result<Self> {
         let class_id = HSTRING::from("Windows.Media.Internal.AudioPolicyConfig");
-        if let Ok(v2) = unsafe { RoGetActivationFactory::<IAudioPolicyConfigFactoryV2>(&class_id) } {
+        if let Ok(v2) = unsafe { RoGetActivationFactory::<IAudioPolicyConfigFactoryV2>(&class_id) }
+        {
             return Ok(Self {
                 inner: AppPolicyInner::V2(v2),
             });
@@ -322,12 +327,12 @@ impl AppPolicyClient {
         // for the duration of the synchronous COM call.
         let raw_ptr = unsafe { std::mem::transmute_copy::<HSTRING, *mut std::ffi::c_void>(&h) };
         let res = match &self.inner {
-            AppPolicyInner::V2(f) => {
-                unsafe { set_persisted_v2(f, pid, flow.into(), role.into(), raw_ptr).ok() }
-            }
-            AppPolicyInner::V1(f) => {
-                unsafe { set_persisted_v1(f, pid, flow.into(), role.into(), raw_ptr).ok() }
-            }
+            AppPolicyInner::V2(f) => unsafe {
+                set_persisted_v2(f, pid, flow.into(), role.into(), raw_ptr).ok()
+            },
+            AppPolicyInner::V1(f) => unsafe {
+                set_persisted_v1(f, pid, flow.into(), role.into(), raw_ptr).ok()
+            },
         };
         drop(h);
         res
@@ -338,12 +343,12 @@ impl AppPolicyClient {
         let null_hstring: *mut std::ffi::c_void = std::ptr::null_mut();
         // SAFETY: Passing a null `HSTRING` handle instructs `AudioPolicyConfig` to clear this PID's override.
         match &self.inner {
-            AppPolicyInner::V2(f) => {
-                unsafe { set_persisted_v2(f, pid, flow.into(), role.into(), null_hstring).ok() }
-            }
-            AppPolicyInner::V1(f) => {
-                unsafe { set_persisted_v1(f, pid, flow.into(), role.into(), null_hstring).ok() }
-            }
+            AppPolicyInner::V2(f) => unsafe {
+                set_persisted_v2(f, pid, flow.into(), role.into(), null_hstring).ok()
+            },
+            AppPolicyInner::V1(f) => unsafe {
+                set_persisted_v1(f, pid, flow.into(), role.into(), null_hstring).ok()
+            },
         }
     }
 

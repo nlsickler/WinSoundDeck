@@ -1,20 +1,28 @@
 <#
 .SYNOPSIS
-    Runs workspace Rust (clippy) and frontend JS (node --check) lint checks.
+    Runs workspace Rust formatting/linting (rustfmt + clippy) and frontend JS (node --check) checks.
 .EXAMPLE
     .\scripts\lint.ps1
-    .\scripts\lint.ps1 -CheckFormat
+    .\scripts\lint.ps1 -SkipFormat
 #>
 [CmdletBinding()]
 param(
     [switch]$Online,
-    [switch]$CheckFormat
+    [switch]$SkipFormat
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    if (-not $SkipFormat) {
+        Write-Host "Running cargo fmt --all -- --check..."
+        cargo fmt --all -- --check
+        if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+        }
+    }
+
     $clippyArgs = @('clippy', '--workspace', '--all-targets')
     if (-not $Online) {
         $clippyArgs += '--offline'
@@ -25,14 +33,6 @@ try {
     & cargo @clippyArgs
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
-    }
-
-    if ($CheckFormat) {
-        Write-Host "Running cargo fmt --all -- --check..."
-        cargo fmt --all -- --check
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-        }
     }
 
     $node = Get-Command node -ErrorAction SilentlyContinue

@@ -27,7 +27,9 @@ pub fn pnp_instance_id_for_endpoint(endpoint_id: &str) -> Result<String, String>
 
 pub fn sound_properties_uri_for_endpoint(endpoint_id: &str) -> Result<String, String> {
     validate_endpoint_id(endpoint_id)?;
-    Ok(format!("ms-settings:sound-properties?endpointId={endpoint_id}"))
+    Ok(format!(
+        "ms-settings:sound-properties?endpointId={endpoint_id}"
+    ))
 }
 
 pub fn format_startup_command(exe_path: &Path) -> String {

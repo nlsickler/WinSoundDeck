@@ -126,7 +126,8 @@ impl AppSettingsStore {
         let mut allowed_changed = false;
         if let Some(ref mut allowed) = self.allowed_endpoints {
             let before_allowed = allowed.len();
-            allowed.retain(|id| connected_ids.contains(id) || self.known_endpoints.contains_key(id));
+            allowed
+                .retain(|id| connected_ids.contains(id) || self.known_endpoints.contains_key(id));
             allowed_changed = allowed.len() != before_allowed;
         }
         if removed > 0 || allowed_changed {
