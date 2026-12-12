@@ -179,8 +179,14 @@ impl<'a> PresetEngine<'a> {
             };
 
             for &role in &target.default_roles {
-                if let Ok(orig_id) = self.enumerator.default_endpoint_id(target.flow, role) {
-                    snapshot.default_roles.push((role, target.flow, orig_id));
+                let orig_id = self.enumerator.default_endpoint_id(target.flow, role).ok();
+                if let Some(ref id) = orig_id {
+                    snapshot
+                        .default_roles
+                        .push((role, target.flow, id.clone()));
+                }
+                if !should_apply_default_endpoint(orig_id.as_deref(), &ep.id) {
+                    continue;
                 }
                 if let Err(e) = policy.set_default_endpoint(&ep.id, role) {
                     crate::log_warn!(
@@ -344,6 +350,10 @@ impl<'a> PresetEngine<'a> {
     }
 }
 
+fn should_apply_default_endpoint(current_default_id: Option<&str>, target_endpoint_id: &str) -> bool {
+    current_default_id != Some(target_endpoint_id)
+}
+
 fn resolve_rule_for_app(
     target: &EndpointTarget,
     exe_name: &str,
@@ -502,5 +512,12 @@ mod tests {
             match_endpoint_index(pool, Some("ep-missing"), Some("nonexistent")),
             None
         );
+    }
+
+    #[test]
+    fn should_apply_default_endpoint_skips_matching_current_default() {
+        assert!(!should_apply_default_endpoint(Some("ep-1"), "ep-1"));
+        assert!(should_apply_default_endpoint(Some("ep-2"), "ep-1"));
+        assert!(should_apply_default_endpoint(None, "ep-1"));
     }
 }

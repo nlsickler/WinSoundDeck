@@ -16,7 +16,7 @@ use self::presets::{
     handle_save_current_as_preset,
 };
 use crate::state::DaemonState;
-use crate::status::build_daemon_status;
+use crate::status::{collect_raw_status, merge_daemon_state};
 
 fn collect_peaks(enumerator: &AudioEnumerator) -> PeakLevels {
     let mut peaks = PeakLevels::default();
@@ -78,19 +78,24 @@ pub fn handle_request(
             (IpcResponse::Ok, true)
         }
         IpcRequest::GetStatus => {
-            let mut guard = state.lock().expect("state lock");
-            match build_daemon_status(enumerator, &guard) {
-                Ok(mut status) => {
+            let (active_id, default_endpoints) = {
+                let guard = state.lock().expect("state lock");
+                (
+                    guard.config.active_preset_id.clone(),
+                    guard.default_endpoints.clone(),
+                )
+            };
+            match collect_raw_status(enumerator, active_id, &default_endpoints) {
+                Ok(raw) => {
+                    let mut guard = state.lock().expect("state lock");
                     let path = guard.app_settings_path.clone();
                     guard
                         .app_settings
-                        .remember_seen_sessions(&status.sessions, &path);
+                        .remember_seen_sessions(&raw.sessions, &path);
                     guard
                         .app_settings
-                        .remember_known_endpoints(&status.endpoints, &path);
-                    guard
-                        .app_settings
-                        .apply_allowed_flags(&mut status.endpoints);
+                        .remember_known_endpoints(&raw.endpoints, &path);
+                    let status = merge_daemon_state(raw, &guard);
                     (IpcResponse::Status(status), false)
                 }
                 Err(e) => (

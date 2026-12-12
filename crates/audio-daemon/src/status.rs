@@ -45,12 +45,7 @@ pub fn find_primary_session(eps: &[AudioEndpoint], pid: u32) -> Option<(String, 
     fallback
 }
 
-pub fn build_daemon_status(
-    enumerator: &AudioEnumerator,
-    state: &DaemonState,
-) -> audio_core::Result<DaemonStatus> {
-    let active_id = state.config.active_preset_id.clone();
-    let mut status = collect_raw_status(enumerator, active_id, &state.default_endpoints)?;
+pub fn merge_daemon_state(mut status: DaemonStatus, state: &DaemonState) -> DaemonStatus {
     status.include_disconnected = state.app_settings.include_disconnected;
 
     merge_known_offline_endpoints(&mut status.endpoints, &state.app_settings.known_endpoints);
@@ -197,7 +192,7 @@ pub fn build_daemon_status(
     status.sessions.extend(offline_sessions);
 
     status.loopbacks = merged_loopbacks;
-    Ok(status)
+    status
 }
 
 fn resolve_default(
@@ -213,7 +208,7 @@ fn resolve_default(
         .unwrap_or_default()
 }
 
-fn collect_raw_status(
+pub fn collect_raw_status(
     enumerator: &AudioEnumerator,
     active_preset_id: Option<String>,
     default_endpoints: &HashMap<(DataFlow, DeviceRole), String>,
