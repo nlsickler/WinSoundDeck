@@ -1,10 +1,10 @@
 import {
-  invokeAction,
+  createEndpointRoleControls,
   loadBoolPref,
   openEndpointContextMenu,
   saveBoolPref,
+  syncEndpointRoleControls,
   syncKeyedList,
-  syncMuteIconButton,
 } from "./dom.js";
 import {
   appDisplayName,
@@ -75,16 +75,10 @@ function buildDeviceCard(onRefresh) {
   meta.className = "card-meta";
   const appCountBadge = document.createElement("span");
   appCountBadge.className = "badge-muted";
-  const muteBtn = document.createElement("button");
-  muteBtn.className = "btn-icon-mute";
-  const defaultBtn = document.createElement("button");
-  defaultBtn.className = "btn-role btn-role-default";
-  defaultBtn.textContent = "Default";
-  defaultBtn.title = "Set as OS Default device (Multimedia & Console)";
-  const commsBtn = document.createElement("button");
-  commsBtn.className = "btn-role btn-role-comms";
-  commsBtn.textContent = "Comms";
-  commsBtn.title = "Set as OS Communications Default device";
+  const { muteBtn, defaultBtn, commsBtn } = createEndpointRoleControls(
+    () => card._ep,
+    onRefresh
+  );
   meta.append(appCountBadge, muteBtn, defaultBtn, commsBtn);
 
   header.append(titleToggle, meta);
@@ -114,40 +108,6 @@ function buildDeviceCard(onRefresh) {
   titleToggle.onclick = toggleExpand;
   appCountBadge.onclick = toggleExpand;
   appCountBadge.style.cursor = "pointer";
-
-  muteBtn.onclick = () => {
-    const ep = card._ep;
-    if (!ep || ep.is_connected === false) return;
-    invokeAction(
-      "set_endpoint_mute",
-      { flow: ep.flow, endpointId: ep.id, muted: !ep.muted },
-      { onRefresh }
-    );
-  };
-
-  defaultBtn.onclick = () => {
-    const ep = card._ep;
-    if (!ep || ep.is_connected === false) return;
-    if (!ep.is_default_multimedia) {
-      invokeAction(
-        "set_default_endpoint",
-        { endpointId: ep.id, role: "Multimedia" },
-        { onRefresh }
-      );
-    }
-  };
-
-  commsBtn.onclick = () => {
-    const ep = card._ep;
-    if (!ep || ep.is_connected === false) return;
-    if (!ep.is_default_communications) {
-      invokeAction(
-        "set_default_endpoint",
-        { endpointId: ep.id, role: "Communications" },
-        { onRefresh }
-      );
-    }
-  };
 
   header.oncontextmenu = (e) => openEndpointContextMenu(e, card._ep, invoke, onRefresh);
 
@@ -244,16 +204,7 @@ export function renderDevicesTab(
       titleEl.textContent = disconnected ? `${ep.friendly_name} (Offline)` : ep.friendly_name;
       titleEl.title = ep.friendly_name;
 
-      const muteBtn = card.querySelector(".btn-icon-mute");
-      syncMuteIconButton(muteBtn, ep.muted, disconnected, "🔊");
-
-      const defaultBtn = card.querySelector(".btn-role-default");
-      defaultBtn.classList.toggle("active", Boolean(ep.is_default_multimedia));
-      defaultBtn.disabled = disconnected;
-
-      const commsBtn = card.querySelector(".btn-role-comms");
-      commsBtn.classList.toggle("active", Boolean(ep.is_default_communications));
-      commsBtn.disabled = disconnected;
+      syncEndpointRoleControls(card, ep);
 
       const expanded = !collapsedDeviceIds.has(ep.id);
       card.querySelector(".app-header-row .chevron").textContent = expanded ? "▾" : "▸";

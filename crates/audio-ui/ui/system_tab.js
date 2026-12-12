@@ -1,13 +1,13 @@
 import {
   bindMeterSlider,
+  createEndpointRoleControls,
   createMeterSlider,
-  invokeAction,
   isSliderDragging,
   openEndpointContextMenu,
   pct,
   reportUiError,
+  syncEndpointRoleControls,
   syncKeyedList,
-  syncMuteIconButton,
 } from "./dom.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -22,56 +22,21 @@ function buildEndpointCard(onRefresh) {
   title.className = "card-title";
   const meta = document.createElement("div");
   meta.className = "card-meta";
-  const defaultBtn = document.createElement("button");
-  defaultBtn.className = "btn-role btn-role-default";
-  defaultBtn.textContent = "Default";
-  defaultBtn.title = "Set as OS Default device (Multimedia & Console)";
-  defaultBtn.onclick = () => {
-    const ep = card._item;
-    if (!ep.is_default_multimedia) {
-      invokeAction(
-        "set_default_endpoint",
-        { endpointId: ep.id, role: "Multimedia" },
-        { onRefresh }
-      );
-    }
-  };
-  const commsBtn = document.createElement("button");
-  commsBtn.className = "btn-role btn-role-comms";
-  commsBtn.textContent = "Comms";
-  commsBtn.title = "Set as OS Communications Default device";
-  commsBtn.onclick = () => {
-    const ep = card._item;
-    if (!ep.is_default_communications) {
-      invokeAction(
-        "set_default_endpoint",
-        { endpointId: ep.id, role: "Communications" },
-        { onRefresh }
-      );
-    }
-  };
+  const { muteBtn, defaultBtn, commsBtn } = createEndpointRoleControls(
+    () => card._item,
+    onRefresh
+  );
   meta.append(defaultBtn, commsBtn);
   header.append(title, meta);
 
   const row = document.createElement("div");
   row.className = "controls-row";
-  const muteBtn = document.createElement("button");
-  muteBtn.className = "btn-icon-mute";
   const { wrap: sliderWrap, slider, volFill, meterFill } = createMeterSlider();
   const label = document.createElement("span");
   label.className = "vol-label";
   row.append(muteBtn, sliderWrap, label);
 
   card.append(header, row);
-
-  muteBtn.onclick = () => {
-    const ep = card._item;
-    invokeAction(
-      "set_endpoint_mute",
-      { flow: ep.flow, endpointId: ep.id, muted: !ep.muted },
-      { onRefresh }
-    );
-  };
 
   bindMeterSlider({
     slider,
@@ -112,16 +77,7 @@ function updateEndpointCard(card, ep) {
     ? `${ep.friendly_name} (Offline)`
     : ep.friendly_name;
 
-  const defaultBtn = card.querySelector(".btn-role-default");
-  defaultBtn.classList.toggle("active", Boolean(ep.is_default_multimedia));
-  defaultBtn.disabled = disconnected;
-
-  const commsBtn = card.querySelector(".btn-role-comms");
-  commsBtn.classList.toggle("active", Boolean(ep.is_default_communications));
-  commsBtn.disabled = disconnected;
-
-  const muteBtn = card.querySelector(".btn-icon-mute");
-  syncMuteIconButton(muteBtn, ep.muted, disconnected, "🔊");
+  syncEndpointRoleControls(card, ep);
 
   const pctVal = pct(ep.volume);
   const slider = card.querySelector('input[type="range"]');

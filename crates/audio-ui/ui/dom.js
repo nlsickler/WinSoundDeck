@@ -155,6 +155,68 @@ export function syncMuteIconButton(btn, muted, disabled = false, unmutedIcon = "
   btn.disabled = Boolean(disabled);
 }
 
+export function createEndpointRoleControls(getEp, onRefresh) {
+  const muteBtn = document.createElement("button");
+  muteBtn.className = "btn-icon-mute";
+  muteBtn.onclick = () => {
+    const ep = getEp();
+    if (!ep || ep.is_connected === false) return;
+    invokeAction(
+      "set_endpoint_mute",
+      { flow: ep.flow, endpointId: ep.id, muted: !ep.muted },
+      { onRefresh }
+    );
+  };
+
+  const defaultBtn = document.createElement("button");
+  defaultBtn.className = "btn-role btn-role-default";
+  defaultBtn.textContent = "Default";
+  defaultBtn.title = "Set as OS Default device (Multimedia & Console)";
+  defaultBtn.onclick = () => {
+    const ep = getEp();
+    if (!ep || ep.is_connected === false || ep.is_default_multimedia) return;
+    invokeAction(
+      "set_default_endpoint",
+      { endpointId: ep.id, role: "Multimedia" },
+      { onRefresh }
+    );
+  };
+
+  const commsBtn = document.createElement("button");
+  commsBtn.className = "btn-role btn-role-comms";
+  commsBtn.textContent = "Comms";
+  commsBtn.title = "Set as OS Communications Default device";
+  commsBtn.onclick = () => {
+    const ep = getEp();
+    if (!ep || ep.is_connected === false || ep.is_default_communications) return;
+    invokeAction(
+      "set_default_endpoint",
+      { endpointId: ep.id, role: "Communications" },
+      { onRefresh }
+    );
+  };
+
+  return { muteBtn, defaultBtn, commsBtn };
+}
+
+export function syncEndpointRoleControls(container, ep) {
+  const disconnected = ep.is_connected === false;
+  const defaultBtn = container.querySelector(".btn-role-default");
+  if (defaultBtn) {
+    defaultBtn.classList.toggle("active", Boolean(ep.is_default_multimedia));
+    defaultBtn.disabled = disconnected;
+  }
+  const commsBtn = container.querySelector(".btn-role-comms");
+  if (commsBtn) {
+    commsBtn.classList.toggle("active", Boolean(ep.is_default_communications));
+    commsBtn.disabled = disconnected;
+  }
+  const muteBtn = container.querySelector(".btn-icon-mute");
+  if (muteBtn) {
+    syncMuteIconButton(muteBtn, ep.muted, disconnected, "🔊");
+  }
+}
+
 export function createMeterSlider() {
   const wrap = document.createElement("div");
   wrap.className = "slider-meter-wrap";
