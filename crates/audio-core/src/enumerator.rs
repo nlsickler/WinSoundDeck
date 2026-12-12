@@ -170,4 +170,29 @@ mod tests {
         assert!(!is_bluetooth_enumerator("HDAUDIO"));
         assert!(!is_bluetooth_enumerator(""));
     }
+
+    #[test]
+    fn data_flow_converts_to_windows_eflow() {
+        assert_eq!(EDataFlow::from(DataFlow::Render), eRender);
+        assert_eq!(EDataFlow::from(DataFlow::Capture), eCapture);
+    }
+
+    #[test]
+    fn audio_enumerator_initializes_and_lists_endpoints_without_error() {
+        let _com = crate::ComGuard::new().expect("COM init");
+        let enumerator = AudioEnumerator::new().expect("AudioEnumerator::new");
+        for flow in [DataFlow::Render, DataFlow::Capture] {
+            let active = enumerator
+                .list_active_endpoints(flow)
+                .expect("list_active_endpoints");
+            let all = enumerator
+                .list_endpoints(flow, true)
+                .expect("list_endpoints(0xB)");
+            assert!(all.len() >= active.len());
+            for ep in &active {
+                assert!(ep.is_connected);
+                assert!(!ep.id.is_empty());
+            }
+        }
+    }
 }

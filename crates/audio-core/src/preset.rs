@@ -360,23 +360,39 @@ fn resolve_rule_for_app(
     target.default_fallback_volume.map(|v| (v, false))
 }
 
-fn match_endpoint<'a>(
-    pool: &'a [AudioEndpoint],
+fn match_endpoint_index<'a, I>(
+    pool: I,
     endpoint_id: Option<&str>,
     pattern: Option<&str>,
-) -> Option<&'a AudioEndpoint> {
+) -> Option<usize>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)> + Clone,
+{
     if let Some(id) = endpoint_id {
-        if let Some(ep) = pool.iter().find(|ep| ep.id == id) {
-            return Some(ep);
+        if let Some(idx) = pool.clone().into_iter().position(|(ep_id, _)| ep_id == id) {
+            return Some(idx);
         }
     }
     if let Some(pat) = pattern {
         let needle = pat.to_lowercase();
         return pool
-            .iter()
-            .find(|ep| ep.friendly_name.to_lowercase().contains(&needle));
+            .into_iter()
+            .position(|(_, name)| name.to_lowercase().contains(&needle));
     }
     None
+}
+
+fn match_endpoint<'a>(
+    pool: &'a [AudioEndpoint],
+    endpoint_id: Option<&str>,
+    pattern: Option<&str>,
+) -> Option<&'a AudioEndpoint> {
+    let idx = match_endpoint_index(
+        pool.iter().map(|ep| (ep.id.as_str(), ep.friendly_name.as_str())),
+        endpoint_id,
+        pattern,
+    )?;
+    pool.get(idx)
 }
 
 fn find_endpoint_by_id(
@@ -386,4 +402,105 @@ fn find_endpoint_by_id(
 ) -> Result<Option<AudioEndpoint>> {
     let eps = enumerator.list_active_endpoints(flow)?;
     Ok(eps.into_iter().find(|ep| ep.id == endpoint_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn preset_config_round_trips_json() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("winsounddeck_preset_test_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("presets.json");
+
+        let cfg = PresetConfig {
+            version: "1.0.0".to_string(),
+            active_preset_id: Some("call".to_string()),
+            presets: vec![Preset {
+                id: "call".to_string(),
+                name: "Call".to_string(),
+                endpoints: vec![EndpointTarget {
+                    flow: DataFlow::Render,
+                    endpoint_id: Some("ep1".to_string()),
+                    friendly_name_pattern: Some("Zone Vibe".to_string()),
+                    default_roles: vec![DeviceRole::Multimedia],
+                    master_volume: Some(0.8),
+                    master_mute: Some(false),
+                    default_fallback_volume: Some(0.5),
+                    app_rules: vec![AppVolumeRule {
+                        executable_name: "Spotify.exe".to_string(),
+                        target_volume_scalar: 0.4,
+                        is_muted: false,
+                    }],
+                }],
+                app_routes: vec![],
+                app_loopbacks: vec![],
+            }],
+        };
+
+        cfg.save_to_file(&path).expect("save_to_file");
+        let loaded = PresetConfig::load_from_file(&path).expect("load_from_file");
+        assert_eq!(loaded.active_preset_id.as_deref(), Some("call"));
+        assert_eq!(loaded.presets.len(), 1);
+        assert_eq!(loaded.presets[0].endpoints[0].app_rules.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_rule_for_app_matches_exact_root_and_fallback() {
+        let target = EndpointTarget {
+            flow: DataFlow::Render,
+            endpoint_id: None,
+            friendly_name_pattern: None,
+            default_roles: vec![],
+            master_volume: None,
+            master_mute: None,
+            default_fallback_volume: Some(0.35),
+            app_rules: vec![AppVolumeRule {
+                executable_name: "Spotify.exe".to_string(),
+                target_volume_scalar: 0.6,
+                is_muted: true,
+            }],
+        };
+
+        assert_eq!(
+            resolve_rule_for_app(&target, "spotify.exe", "spotify.exe"),
+            Some((0.6, true))
+        );
+        assert_eq!(
+            resolve_rule_for_app(&target, "helper.exe", "Spotify.exe"),
+            Some((0.6, true))
+        );
+        assert_eq!(
+            resolve_rule_for_app(&target, "vlc.exe", "vlc.exe"),
+            Some((0.35, false))
+        );
+    }
+
+    #[test]
+    fn match_endpoint_prefers_exact_id_then_case_insensitive_pattern() {
+        let pool = [
+            ("ep-1", "Speakers (Realtek)"),
+            ("ep-2", "Headphones (Zone Vibe 100)"),
+        ];
+        assert_eq!(
+            match_endpoint_index(pool, Some("ep-2"), Some("Realtek")),
+            Some(1)
+        );
+        assert_eq!(
+            match_endpoint_index(pool, Some("ep-missing"), Some("zone vibe")),
+            Some(1)
+        );
+        assert_eq!(
+            match_endpoint_index(pool, Some("ep-missing"), Some("nonexistent")),
+            None
+        );
+    }
 }

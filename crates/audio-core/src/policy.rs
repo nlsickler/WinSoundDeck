@@ -369,3 +369,22 @@ impl AppPolicyClient {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_role_converts_to_windows_erole() {
+        assert_eq!(ERole::from(DeviceRole::Console), eConsole);
+        assert_eq!(ERole::from(DeviceRole::Multimedia), eMultimedia);
+        assert_eq!(ERole::from(DeviceRole::Communications), eCommunications);
+    }
+
+    #[test]
+    fn policy_clients_activate_under_com_guard() {
+        let _com = crate::ComGuard::new().expect("COM init");
+        PolicyClient::new().expect("PolicyClient::new");
+        AppPolicyClient::new().expect("AppPolicyClient::new");
+    }
+}

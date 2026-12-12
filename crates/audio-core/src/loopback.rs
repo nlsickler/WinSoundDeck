@@ -394,3 +394,44 @@ fn run_pump_loop(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_blob_propvariant_matches_win32_layout() {
+        assert_eq!(
+            std::mem::size_of::<StackBlobPropVariant>(),
+            std::mem::size_of::<PROPVARIANT>()
+        );
+        assert!(std::mem::align_of::<StackBlobPropVariant>() <= std::mem::align_of::<PROPVARIANT>());
+    }
+
+    #[test]
+    fn loopback_handle_clamps_volume_and_linear_gain() {
+        let state = Arc::new(PumpState {
+            stop: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            gain_bits: AtomicU32::new(0),
+            frames_pumped: AtomicU64::new(0),
+        });
+        let handle = LoopbackHandle {
+            state: Arc::clone(&state),
+            worker: None,
+        };
+
+        handle.set_volume(2.5);
+        assert!((f32::from_bits(state.gain_bits.load(Ordering::Relaxed)) - 1.0).abs() < 1e-6);
+
+        handle.set_volume(-0.5);
+        assert!((f32::from_bits(state.gain_bits.load(Ordering::Relaxed)) - 0.0).abs() < 1e-6);
+
+        handle.set_linear_gain(25.0);
+        assert!((f32::from_bits(state.gain_bits.load(Ordering::Relaxed)) - 16.0).abs() < 1e-6);
+
+        handle.set_mute(true);
+        assert!(state.muted.load(Ordering::Relaxed));
+        assert_eq!(handle.frames_pumped(), 0);
+    }
+}

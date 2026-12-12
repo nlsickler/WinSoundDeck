@@ -18,3 +18,16 @@ impl Drop for ComGuard {
         unsafe { CoUninitialize() };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn com_guard_initializes_mta_and_supports_nested_guards() {
+        let outer = ComGuard::new().expect("outer ComGuard MTA init");
+        let inner = ComGuard::new().expect("nested ComGuard MTA init (S_FALSE)");
+        drop(inner);
+        drop(outer);
+    }
+}
