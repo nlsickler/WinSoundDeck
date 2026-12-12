@@ -16,6 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Lint workspace (clippy)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check frontend JS syntax
+        run: Get-ChildItem -Path crates/audio-ui/ui -Filter *.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
       - name: Build workspace
         run: cargo build --workspace
       - name: Run workspace tests
