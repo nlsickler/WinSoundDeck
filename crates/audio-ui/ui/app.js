@@ -1,4 +1,5 @@
 import { invokeAction, isUserInteracting, reportUiError, setupTabs } from "./dom.js";
+import { scalePeak } from "./app_utils.js";
 import {
   hasActiveAppsFilters,
   renderAppsTab,
@@ -232,10 +233,6 @@ setupPresetsBar(refreshAll);
 setupVisibilityControls(refreshAll);
 setupAppSettingsTab();
 document.getElementById("refresh-btn").onclick = () => refreshAll(true);
-function scalePeak(v) {
-  if (!v || v <= 0.001) return 0;
-  return Math.round(Math.pow(Math.max(0, Math.min(1, v)), 0.45) * 100);
-}
 
 let peaksInFlight = false;
 async function pollPeaks() {

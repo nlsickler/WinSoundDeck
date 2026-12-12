@@ -1,3 +1,6 @@
+import { pct } from "./app_utils.js";
+export { pct };
+
 const { invoke: tauriInvoke } = window.__TAURI__.core;
 let draggingSlider = false;
 let lastToastKey = "";
@@ -52,10 +55,6 @@ export async function invokeAction(
     }
     return { ok: false, error: err };
   }
-}
-
-export function pct(vol) {
-  return Math.round(Math.max(0, Math.min(1, vol)) * 100);
 }
 
 export function isSliderDragging() {

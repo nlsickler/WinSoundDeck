@@ -108,3 +108,33 @@ export function matchesAppSearch(s, query) {
   const fields = [s.display_name, s.root_exe_name, s.exe_name];
   return fields.some((f) => f && f.toLowerCase().includes(q));
 }
+
+export function pct(vol) {
+  return Math.round(Math.max(0, Math.min(1, vol)) * 100);
+}
+
+export function scalePeak(v) {
+  if (!v || v <= 0.001) return 0;
+  return Math.round(Math.pow(Math.max(0, Math.min(1, v)), 0.45) * 100);
+}
+
+export function reorderIdsAt(ids, index, delta) {
+  const target = index + delta;
+  if (index < 0 || index >= ids.length || target < 0 || target >= ids.length) {
+    return null;
+  }
+  const next = [...ids];
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
+export function formatLastSeen(ep, nowSec = Math.floor(Date.now() / 1000)) {
+  if (ep.is_connected) return "Connected";
+  if (!ep.last_seen) return "Offline";
+  const diff = Math.max(0, nowSec - ep.last_seen);
+  if (diff < 60) return "Last seen just now";
+  if (diff < 3600) return `Last seen ${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `Last seen ${Math.floor(diff / 3600)}h ago`;
+  return `Last seen ${Math.floor(diff / 86400)}d ago`;
+}

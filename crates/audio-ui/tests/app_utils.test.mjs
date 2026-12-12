@@ -7,9 +7,13 @@ import {
   appIdFor,
   applyAppIcon,
   endpointRoleRank,
+  formatLastSeen,
   groupSessionsByApp,
   loopbacksForSession,
   matchesAppSearch,
+  pct,
+  reorderIdsAt,
+  scalePeak,
   sortEndpointsByRoleAndName,
   stateBadgeFor,
 } from "../ui/app_utils.js";
@@ -116,4 +120,35 @@ test("applyAppIcon sets default icon and falls back on onerror", () => {
 
   img.onerror();
   assert.equal(img.src, DEFAULT_APP_ICON_URL);
+});
+
+test("pct clamps and rounds volume scalars to 0..100", () => {
+  assert.equal(pct(-0.2), 0);
+  assert.equal(pct(0.534), 53);
+  assert.equal(pct(1.5), 100);
+});
+
+test("scalePeak floors near-silence and clamps non-linear peak curve", () => {
+  assert.equal(scalePeak(0), 0);
+  assert.equal(scalePeak(0.001), 0);
+  assert.equal(scalePeak(1), 100);
+  assert.equal(scalePeak(2), 100);
+  assert.ok(scalePeak(0.25) > 25);
+});
+
+test("reorderIdsAt swaps adjacent elements and rejects out-of-bounds moves", () => {
+  assert.equal(reorderIdsAt(["a", "b", "c"], 0, -1), null);
+  assert.equal(reorderIdsAt(["a", "b", "c"], 2, 1), null);
+  assert.deepEqual(reorderIdsAt(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
+  assert.deepEqual(reorderIdsAt(["a", "b", "c"], 1, 1), ["a", "c", "b"]);
+});
+
+test("formatLastSeen formats connected, offline, and relative timestamps", () => {
+  const now = 10_000_000;
+  assert.equal(formatLastSeen({ is_connected: true }, now), "Connected");
+  assert.equal(formatLastSeen({ is_connected: false, last_seen: null }, now), "Offline");
+  assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 30 }, now), "Last seen just now");
+  assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 300 }, now), "Last seen 5m ago");
+  assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 7200 }, now), "Last seen 2h ago");
+  assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 172800 }, now), "Last seen 2d ago");
 });

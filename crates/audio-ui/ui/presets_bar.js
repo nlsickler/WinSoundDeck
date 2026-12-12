@@ -1,4 +1,5 @@
 import { invokeAction, openContextMenu, reportUiError, syncKeyedList } from "./dom.js";
+import { reorderIdsAt } from "./app_utils.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -10,12 +11,11 @@ let refreshHandler = null;
 let applyingPresetId = null;
 
 function reorderPresetAt(index, delta) {
-  const target = index + delta;
-  if (target < 0 || target >= currentPresets.length) return null;
-  const ids = currentPresets.map((p) => p.id);
-  const [moved] = ids.splice(index, 1);
-  ids.splice(target, 0, moved);
-  return ids;
+  return reorderIdsAt(
+    currentPresets.map((p) => p.id),
+    index,
+    delta
+  );
 }
 
 function renderPresetManagerList(focusPresetId = null) {

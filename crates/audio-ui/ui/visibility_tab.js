@@ -1,4 +1,5 @@
 import { invokeAction, syncKeyedList } from "./dom.js";
+import { formatLastSeen } from "./app_utils.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -29,16 +30,6 @@ export function setupVisibilityControls(onRefresh) {
       }
     };
   }
-}
-
-function formatLastSeen(ep) {
-  if (ep.is_connected) return "Connected";
-  if (!ep.last_seen) return "Offline";
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ep.last_seen);
-  if (diff < 60) return "Last seen just now";
-  if (diff < 3600) return `Last seen ${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `Last seen ${Math.floor(diff / 3600)}h ago`;
-  return `Last seen ${Math.floor(diff / 86400)}d ago`;
 }
 
 function buildVisibilityCard(onRefresh) {
