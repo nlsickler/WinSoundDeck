@@ -1,3 +1,5 @@
+//! Line-delimited JSON named-pipe IPC protocol and overlapped client/server transport.
+
 mod pipe;
 mod protocol;
 

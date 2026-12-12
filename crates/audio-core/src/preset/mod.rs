@@ -1,3 +1,5 @@
+//! Multi-endpoint preset models, snapshot/restore, and trait-abstracted enforcement engine.
+
 mod backend;
 mod engine;
 mod model;

@@ -1,3 +1,5 @@
+//! Core Windows audio engine, COM/WASAPI wrappers, named-pipe IPC, and preset enforcement.
+
 mod com;
 mod endpoint;
 mod enumerator;

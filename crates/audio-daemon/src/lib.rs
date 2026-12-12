@@ -1,3 +1,5 @@
+//! Background audio daemon owning `DaemonState`, IPC dispatch, loopback lifecycle, and event watching.
+
 mod app_settings;
 mod debounce;
 mod handlers;

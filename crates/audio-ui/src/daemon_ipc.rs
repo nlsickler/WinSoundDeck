@@ -1,3 +1,5 @@
+//! Async Tauri-to-daemon named-pipe client, error logging, and sidecar process launcher.
+
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;

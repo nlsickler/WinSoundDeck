@@ -1,3 +1,5 @@
+//! WASAPI device and session notification loop for reactive preset enforcement and loopback pruning.
+
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
