@@ -26,3 +26,5 @@ jobs:
         run: cargo test --workspace
       - name: Test portable feature
         run: cargo test -p audio-ui --features portable
+      - name: Run frontend JS tests
+        run: node --test crates/audio-ui/tests/*.test.mjs
