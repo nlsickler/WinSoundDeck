@@ -45,7 +45,7 @@ impl Drop for DcGuard {
 /// Converts Windows top-down 32-bit BGRA pixels into RGBA in-place/copy.
 pub fn bgra_top_down_to_rgba(bgra: &[u8]) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(bgra.len());
-    for chunk in bgra.chunks_exact(4) {
+    for chunk in bgra.as_chunks::<4>().0 {
         rgba.push(chunk[2]);
         rgba.push(chunk[1]);
         rgba.push(chunk[0]);
@@ -244,19 +244,24 @@ pub fn extract_exe_icon_data_url(exe_path: &str) -> Option<String> {
     let mut bgra = unsafe { read_bitmap_bgra(hdc, icon_info.hbmColor, bmp.bmWidth, bmp.bmHeight) }?;
 
     // Legacy 24-bit icons leave all alpha bytes as 0; recover opacity from hbmMask when present.
-    let all_alpha_zero = bgra.chunks_exact(4).all(|c| c[3] == 0);
+    let all_alpha_zero = bgra.as_chunks::<4>().0.iter().all(|c| c[3] == 0);
     if all_alpha_zero {
         if !icon_info.hbmMask.is_invalid() {
             if let Some(mask) =
                 unsafe { read_bitmap_bgra(hdc, icon_info.hbmMask, bmp.bmWidth, bmp.bmHeight) }
             {
-                for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                for (px, m) in bgra
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(mask.as_chunks::<4>().0)
+                {
                     let is_transparent = m[0] == 255 && m[1] == 255 && m[2] == 255;
                     px[3] = if is_transparent { 0 } else { 255 };
                 }
             }
         } else {
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
         }
