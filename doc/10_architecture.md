@@ -63,6 +63,16 @@ sequenceDiagram
 
 ### Workflow 2: Status Polling, Peak Metering, & Visibility Merging
 
+```mermaid
+flowchart LR
+    AppJS["ui/app.js"] -->|"Fast cadence: GetPeaks"| Peaks["handlers/mod.rs::collect_peaks"]
+    Peaks -->|"ep.peak_value() & s.peak_value()"| Meters["Live meter bars"]
+    AppJS -->|"Status refresh: GetStatus"| Raw["status.rs::collect_raw_status"]
+    Raw -->|"Filter internal exes"| Merge["status.rs::merge_daemon_state"]
+    Store["AppSettingsStore (known_endpoints, allowed, loopbacks)"] --> Merge
+    Merge --> Tabs["apps_tab.js / devices_tab.js / visibility_tab.js"]
+```
+
 - **Decoupled polling loops (`crates/audio-ui/ui/app.js`):**
   - `GetStatus` refreshes endpoints, sessions, defaults, active preset state, and loopbacks.
   - `GetPeaks` runs on a fast cadence for live meter bars (`collect_peaks()` in `crates/audio-daemon/src/handlers/mod.rs`), querying `ep.peak_value()` and active render `s.peak_value()`.
@@ -100,6 +110,17 @@ flowchart TD
 
 ### Workflow 4: Per-App Routing & Multi-Output Loopback Tees
 
+```mermaid
+flowchart TD
+    UI["routing_actions.js / routing_row.js"] -->|"RouteApp"| Route["handlers/app_routing.rs::handle_route_app"]
+    Route -->|"Console & Multimedia"| Policy["AppPolicyClient::set_app_endpoint"]
+    UI -->|"StartLoopback"| StartLB["handlers/app_routing.rs::handle_start_loopback"]
+    StartLB --> Tee["LoopbackTee::start (ActivateAudioInterfaceAsync + pump thread)"]
+    Tee --> Reg["LoopbackRegistry (5% primary floor MIN_PRIMARY_FOR_LOOPBACK)"]
+    UI -->|"SetAppOutputVolume (primary=0, finalize)"| Vol["handlers/app_volume.rs"]
+    Vol -->|"select_promotion_candidate"| Promote["Promote secondary to primary & drop removed handles outside lock"]
+```
+
 - **Primary OS routing (`crates/audio-daemon/src/handlers/app_routing.rs`):**
   - `handle_route_app()` uses `AppPolicyClient` (`IAudioPolicyConfigFactory` in `crates/audio-core/src/policy.rs`) to bind a PID to a Render/Capture endpoint for `DeviceRole::Console` and `DeviceRole::Multimedia`, and persists `primary_endpoint_id` by `app_key` or PID.
 - **Secondary virtual loopback (`crates/audio-core/src/loopback.rs`, `crates/audio-daemon/src/loopback_registry.rs`):**
@@ -111,6 +132,16 @@ flowchart TD
 ---
 
 ### Workflow 5: Device/Session Discovery, Root Exe Resolution, & Persistence
+
+```mermaid
+flowchart TD
+    Com["ComGuard::new() (MTA)"] --> Enum["AudioEnumerator (IMMDeviceEnumerator + BT check)"]
+    Enum --> Ep["AudioEndpoint & AudioSession"]
+    Ep --> Root["resolve_root_exe_name(pid) (group helper PIDs)"]
+    Root --> Store["AppSettingsStore (pinned apps, allowed flags, known_endpoints)"]
+    Events["AudioEvent::DeviceAdded / DeviceRemoved / DeviceStateChanged"] --> Debounce["Debouncer (300 ms coalesce)"]
+    Debounce -->|"Re-arm watchers & re-apply preset"| Watcher["watcher.rs"]
+```
 
 - **COM / WASAPI safety (`crates/audio-core/src/`):**
   - Every thread touching Core Audio initializes COM MTA via `ComGuard::new()` (`com.rs`).
@@ -125,6 +156,14 @@ flowchart TD
 ---
 
 ### Workflow 6: Diagnostics, Logging, & Failure Handling
+
+```mermaid
+flowchart LR
+    Core["audio-core / audio-daemon"] -->|"log_error! / log_warn! / log_info! / log_debug!"| Log["logging.rs (%APPDATA%\\winsounddeck\\logs\\winsounddeck.log)"]
+    UIipc["audio-ui/src/daemon_ipc.rs"] -->|"Transport & IPC errors"| Log
+    UIipc -->|"Err(message)"| Toast["ui/dom.js::reportUiError() (toast)"]
+    Settings["ui/settings_tab.js"] -->|"Report Issue"| Diag["diagnostics.rs::github_issue_url (strips local paths)"]
+```
 
 - **Structured file logging (`crates/audio-core/src/logging.rs`):**
   - `init_logging("audio-daemon" | "audio-ui")` writes timestamped `ERROR`, `WARN`, `INFO`, and `DEBUG` lines to `%APPDATA%\winsounddeck\logs\winsounddeck.log`.
