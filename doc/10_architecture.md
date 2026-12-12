@@ -10,7 +10,7 @@ This document maps the workspace crate boundaries, on-disk state, and the six co
 flowchart LR
     UI["audio-ui (Tauri + Vanilla JS)"] -->|"Named Pipe JSON (\\.\pipe\winsounddeck-daemon)"| Daemon["audio-daemon (Headless Service)"]
     Daemon -->|"Calls COM/WASAPI & PresetEngine"| Core["audio-core (Win32 / WASAPI / IPC / Preset Engine)"]
-    UI -.->|"Protocol types & client pipe"| Core
+    UI -.->|"Compile-time dep (IPC types, pipe client, logging, icons)"| Core
 ```
 
 | Crate | Responsibility | Key Entrypoints |
