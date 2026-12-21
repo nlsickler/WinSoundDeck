@@ -7,7 +7,7 @@ This document defines the coding standards and architectural rules for the **Aud
 ## 1. Crate & Module Organization
 * **Domain-Based Modules:** Group tightly coupled abstractions and helpers into focused modules (e.g., `com.rs`, `enumerator.rs`, `endpoint.rs`, `session.rs`, `policy.rs`, `events.rs`). Avoid both monolithic `lib.rs` files and rigid one-struct-per-file boilerplate.
 * **Crate Root Re-exports:** `lib.rs` declares internal modules and exposes a flat, ergonomic public API via `pub use`.
-* **Core Separation:** Reusable WASAPI/COM logic lives in `crates/audio-core`; `crates/audio-daemon` handles background routing/state and `crates/audio-ui` handles presentation.
+* **Core Separation:** Reusable WASAPI/COM logic lives in `crates/audio-core`; `crates/audio-daemon` handles background routing/state, `crates/audio-ui` handles presentation, and `crates/audio-cli` provides a thin console CLI over `audio-core::ipc`.
 
 ## 2. Narrow `unsafe` Guards & Safety Invariants
 * **Minimal Scope:** Every `windows-rs` COM/Win32 FFI call is `unsafe`, so wrap **only** the FFI call(s) themselves in `unsafe { ... }`. Keep `Vec` allocations, string/path manipulation, control flow, and safe `windows-rs` wrappers (e.g., `.cast()`, `PROPVARIANT::to_string()`) outside `unsafe`.
@@ -36,6 +36,7 @@ crates/
   audio-core/     # Shared Windows Core Audio (COM/WASAPI) wrappers, loopback tee, icon extraction, presets, IPC
   audio-daemon/   # Background service, named-pipe server, hot-plug watcher, app settings store
   audio-ui/       # Tauri v2 desktop & system tray application (HTML/CSS/JS frontend)
+  audio-cli/      # Standalone console CLI (winsounddeck-cli.exe) for preset control over IPC
 doc/
   00_high_level_spec.md
   01_available_alternatives.md
@@ -80,5 +81,6 @@ Then build both distribution targets into `dist\`:
 ```
 
 - `dist\WinSoundDeck-portable.exe`: Self-contained single executable (`--features portable`, self-spawns with `--daemon`).
-- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `WinSoundDeck.exe` + `winsounddeck-daemon.exe` sidecar with pre-install/pre-uninstall process cleanup hooks.
+- `dist\winsounddeck-cli.exe`: Standalone console CLI binary for scripting and control-deck preset control.
+- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `WinSoundDeck.exe` + `winsounddeck-daemon.exe` + `winsounddeck-cli.exe` sidecars with pre-install/pre-uninstall process cleanup hooks.
 - Use `-PortableOnly` or `-InstallerOnly` to build a single target. For tagging and publishing releases, see [doc/05_create_release.md](05_create_release.md).

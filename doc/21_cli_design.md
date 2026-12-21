@@ -149,8 +149,8 @@ For professionalism and clarity across Task Manager, CLI usage, and Windows sett
 - [x] **Preset resolution by `id` or `name` (`audio-daemon`):** Update `ApplyPreset` (in `crates/audio-daemon/src/handlers/presets.rs`) to match exact `preset.id` first, then case-insensitive exact `preset.name` (returning an explicit error on ambiguous names).
 
 #### Phase 2 — Core CLI *(Must Have — Commit Checkpoint)*
-- [ ] **Separate CLI executable (`crates/audio-cli` / `winsounddeck-cli.exe`):** Implement `preset list [--json]`, `preset apply <id-or-name>`, `preset clear`, `preset status [--json]`, and `--no-autostart` over `audio-core::ipc` (`\\.\pipe\winsounddeck-daemon`).
-- [ ] **Tests & shell verification:** Add full unit and integration tests for CLI parsing, IPC round-trips, and preset resolution, and verify end-to-end with shell commands against a running daemon.
+- [x] **Separate CLI executable (`crates/audio-cli` / `winsounddeck-cli.exe`):** Implement `preset list [--json]`, `preset apply <id-or-name>`, `preset clear`, `preset status [--json]`, and `--no-autostart` over `audio-core::ipc` (`\\.\pipe\winsounddeck-daemon`).
+- [x] **Tests & shell verification:** Add full unit and integration tests for CLI parsing, IPC round-trips, and preset resolution, and verify end-to-end with shell commands against a running daemon.
 
 #### Phase 3 — Custom URI Scheme & Auto-Start UX *(Should Have — Commit Checkpoint)*
 - [ ] **Auto-start UI minimized on CLI/URI call:** Add `--minimized` support to `WinSoundDeck.exe` (start hidden in system tray); when the daemon pipe is unreachable, `winsounddeck-cli.exe` spawns `WinSoundDeck.exe --minimized` and polls `Ping` before sending the preset command.

@@ -5,6 +5,9 @@
   nsExec::ExecToStack 'taskkill /F /IM winsounddeck-daemon.exe /T'
   Pop $0
   Pop $1
+  nsExec::ExecToStack 'taskkill /F /IM winsounddeck-cli.exe /T'
+  Pop $0
+  Pop $1
   nsExec::ExecToStack 'taskkill /F /IM audio-ui.exe /T'
   Pop $0
   Pop $1
@@ -18,6 +21,9 @@
   Pop $0
   Pop $1
   nsExec::ExecToStack 'taskkill /F /IM winsounddeck-daemon.exe /T'
+  Pop $0
+  Pop $1
+  nsExec::ExecToStack 'taskkill /F /IM winsounddeck-cli.exe /T'
   Pop $0
   Pop $1
 !macroend

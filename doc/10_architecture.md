@@ -8,9 +8,11 @@ This document maps the workspace crate boundaries, on-disk state, and the six co
 
 ```mermaid
 flowchart LR
-    UI["audio-ui (Tauri + Vanilla JS)"] -->|"Named Pipe JSON (\\.\pipe\winsounddeck-daemon)"| Daemon["audio-daemon (Headless Service)"]
+    CLI["audio-cli (winsounddeck-cli.exe)"] -->|"Named Pipe JSON (\\.\pipe\winsounddeck-daemon)"| Daemon["audio-daemon (Headless Service)"]
+    UI["audio-ui (Tauri + Vanilla JS)"] -->|"Named Pipe JSON (\\.\pipe\winsounddeck-daemon)"| Daemon
     Daemon -->|"Calls COM/WASAPI & PresetEngine"| Core["audio-core (Win32 / WASAPI / IPC / Preset Engine)"]
     UI -.->|"Compile-time dep (IPC types, pipe client, logging, icons)"| Core
+    CLI -.->|"Compile-time dep (IPC types, pipe client)"| Core
 ```
 
 | Crate | Responsibility | Key Entrypoints |
@@ -18,6 +20,7 @@ flowchart LR
 | **`audio-core`** | Windows Core Audio / COM / WinRT wrappers, named-pipe IPC framing & protocol types, preset engine, logging, icon extraction, single-instance guard | [`lib.rs`](../crates/audio-core/src/lib.rs), [`preset/mod.rs`](../crates/audio-core/src/preset/mod.rs), [`ipc/pipe.rs`](../crates/audio-core/src/ipc/pipe.rs) |
 | **`audio-daemon`** | Headless background service owning `DaemonState`, request dispatch, debounced persistence, status merging, loopback registry, and WASAPI event watcher | [`lib.rs`](../crates/audio-daemon/src/lib.rs), [`state.rs`](../crates/audio-daemon/src/state.rs), [`watcher.rs`](../crates/audio-daemon/src/watcher.rs) |
 | **`audio-ui`** | Tauri v2 desktop & tray app (`WinSoundDeck.exe`; `--daemon` in `portable` feature builds, or sidecar `winsounddeck-daemon.exe`), async IPC commands, and vanilla JS frontend | [`main.rs`](../crates/audio-ui/src/main.rs), [`commands.rs`](../crates/audio-ui/src/commands.rs), [`ui/app.js`](../crates/audio-ui/ui/app.js) |
+| **`audio-cli`** | Standalone console-subsystem CLI (`winsounddeck-cli.exe`) for scripting and control-deck preset commands (`list`, `apply`, `clear`, `status`) over Named Pipe IPC | [`main.rs`](../crates/audio-cli/src/main.rs), [`cli.rs`](../crates/audio-cli/src/cli.rs), [`runner.rs`](../crates/audio-cli/src/runner.rs) |
 
 ---
 
@@ -202,3 +205,8 @@ flowchart LR
 - `main.rs`, `tray.rs`, `window_state.rs`, `windows_shell.rs`, `diagnostics.rs`
 - `commands.rs`, `daemon_ipc.rs` — Tauri async command bridge & daemon launcher
 - `ui/` — `app.js`, `app_utils.js`, `dom.js`, `apps_tab.js`, `devices_tab.js`, `system_tab.js`, `visibility_tab.js`, `presets_bar.js`, `routing_actions.js`, `routing_row.js`, `settings_tab.js`
+
+### `crates/audio-cli/src/`
+- `cli.rs` — Pure argument parser, global flags (`--no-autostart`, `--pipe`, `-h`/`--help`, `-V`/`--version`), and exit code constants
+- `runner.rs` — Output formatting (human + JSON), IPC dispatch, and exit-code mapping (`0`/`1`/`2`/`3`)
+- `main.rs` — Console entrypoint (`winsounddeck-cli.exe`)
