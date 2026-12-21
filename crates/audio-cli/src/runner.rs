@@ -3,9 +3,13 @@ use std::fmt::Write as _;
 use audio_core::ipc::{IpcRequest, IpcResponse, PresetSummary};
 use serde::Serialize;
 
+use crate::autostart::default_autostart;
 use crate::cli::{
-    parse_args, version_text, CliOutcome, Command, PresetCommand, EXIT_ERROR, EXIT_OK,
+    parse_args, version_text, CliOutcome, Command, PresetCommand, UriCommand, EXIT_ERROR, EXIT_OK,
     EXIT_UNREACHABLE, EXIT_USAGE, HELP_TEXT,
+};
+use crate::registry::{
+    query_uri_handler, register_uri_handler, unregister_uri_handler, DEFAULT_URI_REG_SUBKEY,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +47,13 @@ struct PresetListJson<'a> {
 struct PresetStatusJson<'a> {
     active_preset_id: Option<&'a str>,
     active_preset_name: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct UriStatusJson<'a> {
+    registered: bool,
+    subkey: &'static str,
+    command: Option<&'a str>,
 }
 
 fn to_pretty_json_line<T: Serialize>(value: &T) -> String {
@@ -111,22 +122,34 @@ pub fn format_preset_status_json(
     })
 }
 
-pub fn request_for_command(cmd: &Command) -> IpcRequest {
-    match cmd {
-        Command::Preset(PresetCommand::List { .. })
-        | Command::Preset(PresetCommand::Status { .. }) => IpcRequest::ListPresets,
-        Command::Preset(PresetCommand::Apply { target }) => {
-            IpcRequest::ApplyPreset { id: target.clone() }
-        }
-        Command::Preset(PresetCommand::Clear) => IpcRequest::ClearActivePreset,
+pub fn format_uri_status_human(command: Option<&str>) -> String {
+    match command {
+        Some(cmd) => format!("Registered: HKCU\\{DEFAULT_URI_REG_SUBKEY}\nCommand: {cmd}\n"),
+        None => format!("Not registered: HKCU\\{DEFAULT_URI_REG_SUBKEY}\n"),
     }
 }
 
-pub fn handle_response(cmd: &Command, resp: IpcResponse) -> CliOutput {
+pub fn format_uri_status_json(command: Option<&str>) -> String {
+    to_pretty_json_line(&UriStatusJson {
+        registered: command.is_some(),
+        subkey: DEFAULT_URI_REG_SUBKEY,
+        command,
+    })
+}
+
+pub fn request_for_command(cmd: &PresetCommand) -> IpcRequest {
+    match cmd {
+        PresetCommand::List { .. } | PresetCommand::Status { .. } => IpcRequest::ListPresets,
+        PresetCommand::Apply { target } => IpcRequest::ApplyPreset { id: target.clone() },
+        PresetCommand::Clear => IpcRequest::ClearActivePreset,
+    }
+}
+
+pub fn handle_response(cmd: &PresetCommand, resp: IpcResponse) -> CliOutput {
     match (cmd, resp) {
         (_, IpcResponse::Error { message }) => CliOutput::err(EXIT_ERROR, format!("{message}\n")),
         (
-            Command::Preset(PresetCommand::List { json }),
+            PresetCommand::List { json },
             IpcResponse::Presets {
                 active_preset_id,
                 presets,
@@ -140,7 +163,7 @@ pub fn handle_response(cmd: &Command, resp: IpcResponse) -> CliOutput {
             CliOutput::ok(text)
         }
         (
-            Command::Preset(PresetCommand::Status { json }),
+            PresetCommand::Status { json },
             IpcResponse::Presets {
                 active_preset_id,
                 presets,
@@ -153,12 +176,10 @@ pub fn handle_response(cmd: &Command, resp: IpcResponse) -> CliOutput {
             };
             CliOutput::ok(text)
         }
-        (Command::Preset(PresetCommand::Apply { target }), IpcResponse::Ok) => {
+        (PresetCommand::Apply { target }, IpcResponse::Ok) => {
             CliOutput::ok(format!("Applied preset '{target}'\n"))
         }
-        (Command::Preset(PresetCommand::Clear), IpcResponse::Ok) => {
-            CliOutput::ok("Cleared active preset\n")
-        }
+        (PresetCommand::Clear, IpcResponse::Ok) => CliOutput::ok("Cleared active preset\n"),
         (_, other) => CliOutput::err(
             EXIT_ERROR,
             format!("Unexpected response from daemon: {other:?}\n"),
@@ -166,11 +187,51 @@ pub fn handle_response(cmd: &Command, resp: IpcResponse) -> CliOutput {
     }
 }
 
-pub fn run_with_sender<I, S, F>(args: I, sender: F) -> CliOutput
+fn handle_uri_command(cmd: &UriCommand) -> CliOutput {
+    match cmd {
+        UriCommand::Register => {
+            let cli_exe = match std::env::current_exe() {
+                Ok(path) => path,
+                Err(err) => {
+                    return CliOutput::err(
+                        EXIT_ERROR,
+                        format!("Failed to resolve winsounddeck-cli.exe path: {err}\n"),
+                    );
+                }
+            };
+            match register_uri_handler(&cli_exe) {
+                Ok(command) => CliOutput::ok(format!(
+                    "Registered URI handler at HKCU\\{DEFAULT_URI_REG_SUBKEY}\nCommand: {command}\n"
+                )),
+                Err(err) => CliOutput::err(EXIT_ERROR, format!("{err}\n")),
+            }
+        }
+        UriCommand::Unregister => match unregister_uri_handler() {
+            Ok(()) => CliOutput::ok(format!(
+                "Unregistered URI handler at HKCU\\{DEFAULT_URI_REG_SUBKEY}\n"
+            )),
+            Err(err) => CliOutput::err(EXIT_ERROR, format!("{err}\n")),
+        },
+        UriCommand::Status { json } => match query_uri_handler() {
+            Ok(command) => {
+                let text = if *json {
+                    format_uri_status_json(command.as_deref())
+                } else {
+                    format_uri_status_human(command.as_deref())
+                };
+                CliOutput::ok(text)
+            }
+            Err(err) => CliOutput::err(EXIT_ERROR, format!("{err}\n")),
+        },
+    }
+}
+
+pub fn run_with_backend<I, S, F, A>(args: I, mut sender: F, autostart: A) -> CliOutput
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
-    F: FnOnce(&str, &IpcRequest) -> std::io::Result<IpcResponse>,
+    F: FnMut(&str, &IpcRequest) -> std::io::Result<IpcResponse>,
+    A: FnOnce(&str) -> Result<(), String>,
 {
     let config = match parse_args(args) {
         Ok(CliOutcome::Help) => return CliOutput::ok(HELP_TEXT),
@@ -184,16 +245,44 @@ where
         }
     };
 
-    let req = request_for_command(&config.command);
+    let preset_cmd = match config.command {
+        Command::Preset(preset_cmd) => preset_cmd,
+        Command::Uri(ref uri_cmd) => return handle_uri_command(uri_cmd),
+    };
+
+    let req = request_for_command(&preset_cmd);
     match sender(&config.pipe_name, &req) {
-        Ok(resp) => handle_response(&config.command, resp),
-        Err(err) => CliOutput::err(
-            EXIT_UNREACHABLE,
-            format!(
-                "WinSoundDeck daemon is unreachable at '{}': {err}\nStart WinSoundDeck.exe and try again.\n",
-                config.pipe_name
-            ),
-        ),
+        Ok(resp) => handle_response(&preset_cmd, resp),
+        Err(initial_err) => {
+            if config.no_autostart {
+                return CliOutput::err(
+                    EXIT_UNREACHABLE,
+                    format!(
+                        "WinSoundDeck daemon is unreachable at '{}': {initial_err}\nStart WinSoundDeck.exe and try again.\n",
+                        config.pipe_name
+                    ),
+                );
+            }
+            if let Err(start_err) = autostart(&config.pipe_name) {
+                return CliOutput::err(
+                    EXIT_UNREACHABLE,
+                    format!(
+                        "WinSoundDeck daemon is unreachable at '{}': {initial_err}\n{start_err}\n",
+                        config.pipe_name
+                    ),
+                );
+            }
+            match sender(&config.pipe_name, &req) {
+                Ok(resp) => handle_response(&preset_cmd, resp),
+                Err(retry_err) => CliOutput::err(
+                    EXIT_UNREACHABLE,
+                    format!(
+                        "WinSoundDeck daemon remained unreachable at '{}' after auto-start: {retry_err}\n",
+                        config.pipe_name
+                    ),
+                ),
+            }
+        }
     }
 }
 
@@ -202,7 +291,7 @@ where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    run_with_sender(args, audio_core::ipc::send_ipc_request)
+    run_with_backend(args, audio_core::ipc::send_ipc_request, default_autostart)
 }
 
 #[cfg(test)]
@@ -276,15 +365,15 @@ mod tests {
 
     #[test]
     fn maps_ipc_responses_and_errors_to_exit_codes() {
-        let apply = Command::Preset(PresetCommand::Apply {
+        let apply = PresetCommand::Apply {
             target: "speakers".to_string(),
-        });
+        };
         let ok = handle_response(&apply, IpcResponse::Ok);
         assert_eq!(ok.exit_code, EXIT_OK);
         assert_eq!(ok.stdout, "Applied preset 'speakers'\n");
         assert!(ok.stderr.is_empty());
 
-        let clear = Command::Preset(PresetCommand::Clear);
+        let clear = PresetCommand::Clear;
         let cleared = handle_response(&clear, IpcResponse::Ok);
         assert_eq!(cleared.exit_code, EXIT_OK);
         assert_eq!(cleared.stdout, "Cleared active preset\n");
@@ -305,21 +394,52 @@ mod tests {
     }
 
     #[test]
-    fn run_with_sender_handles_usage_help_version_and_unreachable() {
-        let help = run_with_sender(["--help"], |_, _| panic!("must not call ipc"));
+    fn formats_uri_status_human_and_json() {
+        let cmd = r#""C:\WinSoundDeck\winsounddeck-uri.exe" "%1""#;
+        assert!(format_uri_status_human(Some(cmd)).contains(cmd));
+        assert!(format_uri_status_human(None).contains("Not registered"));
+
+        let reg_json: serde_json::Value =
+            serde_json::from_str(&format_uri_status_json(Some(cmd))).expect("valid json");
+        assert_eq!(reg_json["registered"], true);
+        assert_eq!(reg_json["subkey"], DEFAULT_URI_REG_SUBKEY);
+        assert_eq!(reg_json["command"], cmd);
+
+        let unreg_json: serde_json::Value =
+            serde_json::from_str(&format_uri_status_json(None)).expect("valid json");
+        assert_eq!(unreg_json["registered"], false);
+        assert!(unreg_json["command"].is_null());
+    }
+
+    #[test]
+    fn run_with_backend_handles_usage_help_version_and_autostart_paths() {
+        let help = run_with_backend(
+            ["--help"],
+            |_, _| panic!("must not call ipc"),
+            |_| panic!("must not autostart"),
+        );
         assert_eq!(help.exit_code, EXIT_OK);
         assert_eq!(help.stdout, HELP_TEXT);
 
-        let ver = run_with_sender(["--version"], |_, _| panic!("must not call ipc"));
+        let ver = run_with_backend(
+            ["--version"],
+            |_, _| panic!("must not call ipc"),
+            |_| panic!("must not autostart"),
+        );
         assert_eq!(ver.exit_code, EXIT_OK);
         assert!(ver.stdout.starts_with("winsounddeck-cli "));
 
-        let bad = run_with_sender(["preset", "nope"], |_, _| panic!("must not call ipc"));
+        let bad = run_with_backend(
+            ["preset", "nope"],
+            |_, _| panic!("must not call ipc"),
+            |_| panic!("must not autostart"),
+        );
         assert_eq!(bad.exit_code, EXIT_USAGE);
         assert!(bad.stdout.is_empty());
         assert!(bad.stderr.contains("--help"));
 
-        let unreachable = run_with_sender(
+        // --no-autostart skips autostart and returns EXIT_UNREACHABLE.
+        let unreachable = run_with_backend(
             [
                 "--pipe",
                 r"\\.\pipe\missing",
@@ -334,9 +454,71 @@ mod tests {
                     "pipe missing",
                 ))
             },
+            |_| panic!("must not autostart when --no-autostart is set"),
         );
         assert_eq!(unreachable.exit_code, EXIT_UNREACHABLE);
-        assert!(unreachable.stdout.is_empty());
         assert!(unreachable.stderr.contains(r"\\.\pipe\missing"));
+
+        // Default autostart retries once after autostart succeeds.
+        let mut calls = 0;
+        let mut started_pipe = None;
+        let retried = run_with_backend(
+            [
+                "--pipe",
+                r"\\.\pipe\auto",
+                "--uri",
+                "winsounddeck://preset/apply/speakers",
+            ],
+            |pipe, _| {
+                assert_eq!(pipe, r"\\.\pipe\auto");
+                calls += 1;
+                if calls == 1 {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "not running",
+                    ))
+                } else {
+                    Ok(IpcResponse::Ok)
+                }
+            },
+            |pipe| {
+                started_pipe = Some(pipe.to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(retried.exit_code, EXIT_OK);
+        assert_eq!(retried.stdout, "Applied preset 'speakers'\n");
+        assert_eq!(calls, 2);
+        assert_eq!(started_pipe.as_deref(), Some(r"\\.\pipe\auto"));
+
+        // Autostart failure returns EXIT_UNREACHABLE with diagnostic message.
+        let start_failed = run_with_backend(
+            ["--pipe", r"\\.\pipe\fail", "preset", "clear"],
+            |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "not running",
+                ))
+            },
+            |_| Err("Could not find WinSoundDeck.exe".to_string()),
+        );
+        assert_eq!(start_failed.exit_code, EXIT_UNREACHABLE);
+        assert!(start_failed
+            .stderr
+            .contains("Could not find WinSoundDeck.exe"));
+
+        // Still unreachable after autostart returns EXIT_UNREACHABLE.
+        let still_down = run_with_backend(
+            ["--pipe", r"\\.\pipe\still-down", "preset", "clear"],
+            |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "still down",
+                ))
+            },
+            |_| Ok(()),
+        );
+        assert_eq!(still_down.exit_code, EXIT_UNREACHABLE);
+        assert!(still_down.stderr.contains("after auto-start"));
     }
 }

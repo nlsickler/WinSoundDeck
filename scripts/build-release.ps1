@@ -14,11 +14,13 @@ Push-Location $root
 try {
     New-Item -ItemType Directory -Force dist | Out-Null
 
-    Write-Host "==> Building winsounddeck-cli (release)..."
+    Write-Host "==> Building winsounddeck-cli & winsounddeck-uri (release)..."
     cargo build --release -p audio-cli --locked
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Copy-Item "target\release\winsounddeck-cli.exe" "dist\winsounddeck-cli.exe" -Force
+    Copy-Item "target\release\winsounddeck-uri.exe" "dist\winsounddeck-uri.exe" -Force
     Write-Host "CLI executable: $(Resolve-Path 'dist\winsounddeck-cli.exe')"
+    Write-Host "URI launcher:   $(Resolve-Path 'dist\winsounddeck-uri.exe')"
 
     if (-not $InstallerOnly) {
         Write-Host "==> Building Portable executable (release, --features portable)..."
@@ -42,6 +44,7 @@ try {
         New-Item -ItemType Directory -Force "crates\audio-ui\binaries" | Out-Null
         Copy-Item "target\release\winsounddeck-daemon.exe" "crates\audio-ui\binaries\winsounddeck-daemon-x86_64-pc-windows-msvc.exe" -Force
         Copy-Item "target\release\winsounddeck-cli.exe" "crates\audio-ui\binaries\winsounddeck-cli-x86_64-pc-windows-msvc.exe" -Force
+        Copy-Item "target\release\winsounddeck-uri.exe" "crates\audio-ui\binaries\winsounddeck-uri-x86_64-pc-windows-msvc.exe" -Force
 
         Write-Host "==> Building NSIS installer via cargo tauri build..."
         cargo tauri build --config crates/audio-ui/tauri.installer.conf.json

@@ -275,3 +275,147 @@ fn cli_binary_reports_help_version_usage_and_unreachable_exit_codes() {
         .unwrap()
         .contains("unreachable"));
 }
+
+#[test]
+fn cli_binary_executes_uri_commands_and_rejects_malformed_uris() {
+    let server = MockServer::start();
+
+    let apply_emoji =
+        server.run_cli(&["--uri", "winsounddeck://preset/apply/%F0%9F%8E%A7%20Audio"]);
+    assert_eq!(apply_emoji.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(apply_emoji.stdout).unwrap(),
+        "Applied preset '🎧 Audio'\n"
+    );
+
+    let status_json = server.run_cli(&["preset", "status", "--json"]);
+    assert_eq!(status_json.status.code(), Some(0));
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&status_json.stdout).expect("valid json");
+    assert_eq!(parsed["active_preset_id"], "audio-2");
+
+    let clear = server.run_cli(&["--uri=winsounddeck://preset/clear"]);
+    assert_eq!(clear.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(clear.stdout).unwrap(),
+        "Cleared active preset\n"
+    );
+
+    let status_none = server.run_cli(&["preset", "status"]);
+    assert_eq!(status_none.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(status_none.stdout).unwrap(),
+        "Active preset: none\n"
+    );
+
+    let bad_uri = server.run_cli(&["--uri", "winsounddeck://preset/apply/%ZZ"]);
+    assert_eq!(bad_uri.status.code(), Some(2));
+    assert!(!bad_uri.stderr.is_empty());
+}
+
+#[test]
+fn cli_binary_autostarts_ui_with_minimized_flag_and_retries_command() {
+    let id = PIPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let short_pipe = format!("winsounddeck-cli-auto-{}-{id}", std::process::id());
+    let full_pipe = format!(r"\\.\pipe\{short_pipe}");
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("wsd_auto_test_{}_{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+
+    let marker_path = dir.join("launched_arg.txt");
+    let script_path = dir.join("mock_ui.ps1");
+    let cmd_path = dir.join("mock_ui.cmd");
+
+    let ps_script = format!(
+        r#"$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+for ($i = 0; $i -lt 5; $i++) {{
+    $pipe = New-Object System.IO.Pipes.NamedPipeServerStream('{pipe}', [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
+    try {{
+        $task = $pipe.WaitForConnectionAsync()
+        if (-not $task.Wait(5000)) {{
+            break
+        }}
+        $reader = New-Object System.IO.StreamReader($pipe, $utf8NoBom, $false, 1024, $true)
+        $writer = New-Object System.IO.StreamWriter($pipe, $utf8NoBom, 1024, $true)
+        $writer.NewLine = "`n"
+        $writer.AutoFlush = $true
+        $line = $reader.ReadLine()
+        if ($line -match 'ping') {{
+            $writer.WriteLine('{{"type":"pong"}}')
+        }} elseif ($line -match 'apply_preset') {{
+            $writer.WriteLine('{{"type":"ok"}}')
+            break
+        }} elseif ($line -match 'shutdown') {{
+            $writer.WriteLine('{{"type":"ok"}}')
+            break
+        }} else {{
+            $writer.WriteLine('{{"type":"error","message":"unexpected"}}')
+        }}
+    }} finally {{
+        $pipe.Dispose()
+    }}
+}}
+"#,
+        pipe = short_pipe
+    );
+    std::fs::write(&script_path, ps_script).expect("write mock ps1");
+
+    let cmd_script = format!(
+        "@echo off\r\necho %~1>\"{}\"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"\r\n",
+        marker_path.display(),
+        script_path.display()
+    );
+    std::fs::write(&cmd_path, cmd_script).expect("write mock cmd");
+
+    // First verify --no-autostart does NOT launch the mock UI and exits with 3.
+    let no_auto = Command::new(env!("CARGO_BIN_EXE_winsounddeck-cli"))
+        .env("WINSOUNDDECK_UI_EXE", &cmd_path)
+        .args([
+            "--pipe",
+            &full_pipe,
+            "--no-autostart",
+            "preset",
+            "apply",
+            "speakers",
+        ])
+        .output()
+        .expect("run --no-autostart");
+    assert_eq!(no_auto.status.code(), Some(3));
+    assert!(
+        !marker_path.exists(),
+        "must not spawn UI when --no-autostart is set"
+    );
+
+    // Now run without --no-autostart: CLI spawns mock UI with --minimized, polls Ping, retries ApplyPreset.
+    let auto = Command::new(env!("CARGO_BIN_EXE_winsounddeck-cli"))
+        .env("WINSOUNDDECK_UI_EXE", &cmd_path)
+        .args(["--pipe", &full_pipe, "preset", "apply", "speakers"])
+        .output()
+        .expect("run with autostart");
+
+    let _ = audio_core::ipc::send_ipc_request_with_timeout(
+        &full_pipe,
+        &IpcRequest::Shutdown,
+        std::time::Duration::from_secs(2),
+    );
+
+    let marker = std::fs::read_to_string(&marker_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        auto.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&auto.stdout),
+        String::from_utf8_lossy(&auto.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(auto.stdout).unwrap(),
+        "Applied preset 'speakers'\n"
+    );
+    assert_eq!(marker.trim(), "--minimized");
+}

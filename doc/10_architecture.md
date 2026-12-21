@@ -20,7 +20,7 @@ flowchart LR
 | **`audio-core`** | Windows Core Audio / COM / WinRT wrappers, named-pipe IPC framing & protocol types, preset engine, logging, icon extraction, single-instance guard | [`lib.rs`](../crates/audio-core/src/lib.rs), [`preset/mod.rs`](../crates/audio-core/src/preset/mod.rs), [`ipc/pipe.rs`](../crates/audio-core/src/ipc/pipe.rs) |
 | **`audio-daemon`** | Headless background service owning `DaemonState`, request dispatch, debounced persistence, status merging, loopback registry, and WASAPI event watcher | [`lib.rs`](../crates/audio-daemon/src/lib.rs), [`state.rs`](../crates/audio-daemon/src/state.rs), [`watcher.rs`](../crates/audio-daemon/src/watcher.rs) |
 | **`audio-ui`** | Tauri v2 desktop & tray app (`WinSoundDeck.exe`; `--daemon` in `portable` feature builds, or sidecar `winsounddeck-daemon.exe`), async IPC commands, and vanilla JS frontend | [`main.rs`](../crates/audio-ui/src/main.rs), [`commands.rs`](../crates/audio-ui/src/commands.rs), [`ui/app.js`](../crates/audio-ui/ui/app.js) |
-| **`audio-cli`** | Standalone console-subsystem CLI (`winsounddeck-cli.exe`) for scripting and control-deck preset commands (`list`, `apply`, `clear`, `status`) over Named Pipe IPC | [`main.rs`](../crates/audio-cli/src/main.rs), [`cli.rs`](../crates/audio-cli/src/cli.rs), [`runner.rs`](../crates/audio-cli/src/runner.rs) |
+| **`audio-cli`** | Standalone console-subsystem CLI (`winsounddeck-cli.exe`) and GUI-subsystem URI launcher (`winsounddeck-uri.exe`) for scripting, `winsounddeck://` URIs, and HKCU handler registration over Named Pipe IPC | [`main.rs`](../crates/audio-cli/src/main.rs), [`bin/winsounddeck-uri.rs`](../crates/audio-cli/src/bin/winsounddeck-uri.rs), [`cli.rs`](../crates/audio-cli/src/cli.rs), [`runner.rs`](../crates/audio-cli/src/runner.rs), [`uri.rs`](../crates/audio-cli/src/uri.rs), [`registry.rs`](../crates/audio-cli/src/registry.rs), [`autostart.rs`](../crates/audio-cli/src/autostart.rs) |
 
 ---
 
@@ -80,7 +80,7 @@ flowchart LR
   - `GetStatus` refreshes endpoints, sessions, defaults, active preset state, and loopbacks.
   - `GetPeaks` runs on a fast cadence for live meter bars (`collect_peaks()` in `crates/audio-daemon/src/handlers/mod.rs`), querying `ep.peak_value()` and active render `s.peak_value()`.
 - **Offline & visibility merging (`crates/audio-daemon/src/status.rs`):**
-  - `collect_raw_status()` enumerates live Render/Capture endpoints and active render sessions (filtering internal `WinSoundDeck.exe` / `winsounddeck-daemon.exe` / `winsounddeck-cli.exe` / `winsounddeck-portable.exe` and legacy `audio-ui.exe` / `audio-daemon.exe` sessions via `is_internal_exe`).
+  - `collect_raw_status()` enumerates live Render/Capture endpoints and active render sessions (filtering internal `WinSoundDeck.exe` / `winsounddeck-daemon.exe` / `winsounddeck-cli.exe` / `winsounddeck-uri.exe` / `winsounddeck-portable.exe` and legacy `audio-ui.exe` / `audio-daemon.exe` sessions via `is_internal_exe`).
   - `merge_daemon_state()` merges cached offline endpoints (`merge_known_offline_endpoints`) from `AppSettingsStore::known_endpoints`, applies `allowed` visibility flags (`apply_allowed_flags`), populates `last_seen` timestamps, and merges active `LoopbackRegistry` streams with persisted `secondary_outputs`.
 - **Newly connected devices:** `AppSettingsStore` remembers connected endpoints (`app_settings/endpoints.rs`), defaulting newly discovered devices to allowed/visible while preserving explicit user hides.
 
@@ -207,6 +207,10 @@ flowchart LR
 - `ui/` — `app.js`, `app_utils.js`, `dom.js`, `apps_tab.js`, `devices_tab.js`, `system_tab.js`, `visibility_tab.js`, `presets_bar.js`, `routing_actions.js`, `routing_row.js`, `settings_tab.js`
 
 ### `crates/audio-cli/src/`
-- `cli.rs` — Pure argument parser, global flags (`--no-autostart`, `--pipe`, `-h`/`--help`, `-V`/`--version`), and exit code constants
-- `runner.rs` — Output formatting (human + JSON), IPC dispatch, and exit-code mapping (`0`/`1`/`2`/`3`)
+- `cli.rs` — Pure argument parser (`preset`, `uri`, `--uri`, `--no-autostart`, `--pipe`, `-h`/`--help`, `-V`/`--version`) and exit code constants
+- `uri.rs` — Strict UTF-8 percent-decoder and `winsounddeck://` URI parser
+- `registry.rs` — Per-user `HKCU\Software\Classes\winsounddeck` registration, query, and removal via `winreg`
+- `autostart.rs` — UI executable resolution (`WINSOUNDDECK_UI_EXE`, `WinSoundDeck.exe`, `WinSoundDeck-portable.exe`), `--minimized` spawn, and `Ping`/`Pong` polling
+- `runner.rs` — Output formatting (human + JSON), IPC dispatch with auto-start retry, URI management command dispatch, and exit-code mapping (`0`/`1`/`2`/`3`)
 - `main.rs` — Console entrypoint (`winsounddeck-cli.exe`)
+- `bin/winsounddeck-uri.rs` — GUI-subsystem (`windows`) zero-console-flash URI shim invoking `winsounddeck-cli.exe --uri` with `CREATE_NO_WINDOW`

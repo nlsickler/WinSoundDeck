@@ -50,3 +50,22 @@ Use Windows' native **user-mode process loopback** (`AUDIOCLIENT_PROCESS_LOOPBAC
 - **Accepted Constraints:**
   - WASAPI process loopback taps the app's rendered stream *after* its primary session attenuation (`ISimpleAudioVolume`), so `audio-daemon` maintains a minimum floor on the primary session when a secondary loopback is audible and scales loopback gain by the ratio of `secondary_volume / primary_volume` (migrating the primary route to a secondary output if the primary output is unchecked).
   - Routing and loopback operate at the Windows process (`PID`) boundary rather than inside a browser's internal audio mixer.
+
+---
+
+## 4. External Preset Control via Separate CLI & Custom URI Scheme
+
+**Date:** 2026-12-21
+
+### Context
+External control decks (e.g., Elgato Stream Deck, PhoneBox, Bitfocus Companion, AutoHotkey, PowerShell scripts) need to trigger, clear, and inspect WinSoundDeck presets without running a heavy background HTTP server or interfering with the GUI single-instance mutex (`Local\WinSoundDeckUI`).
+
+### Decision
+Expose preset control through **two lightweight binaries** in `crates/audio-cli` backed by the existing Named Pipe IPC (`\\.\pipe\winsounddeck-daemon`):
+- **`winsounddeck-cli.exe` (console subsystem):** Handles `preset list|apply|clear|status`, `--uri <winsounddeck://...>`, and `uri register|unregister|status [--json]`. Staying a standard console binary ensures PowerShell/CMD calls wait for completion, print `stdout`/`stderr` cleanly, and return reliable exit codes (`0`/`1`/`2`/`3`).
+- **`winsounddeck-uri.exe` (`#![windows_subsystem = "windows"]`):** Registered under `HKCU\Software\Classes\winsounddeck\shell\open\command` (per-user, no UAC/admin required). Spawns sibling `winsounddeck-cli.exe --uri "%1"` with `CREATE_NO_WINDOW`, preventing any console window flash on `ShellExecute` while keeping 100% of URI parsing and IPC routing inside `winsounddeck-cli.exe`.
+- **Minimized UI auto-start:** When the daemon pipe is unreachable and `--no-autostart` is not set, `winsounddeck-cli.exe` spawns `WinSoundDeck.exe --minimized` (or `WinSoundDeck-portable.exe --minimized`, overridable via `WINSOUNDDECK_UI_EXE`) and polls `Ping` until `Pong` before retrying the command, ensuring `winsounddeck-daemon.exe` is never orphaned without its tray/UI host.
+
+### Trade-Offs & Rationale
+- **Clean Separation vs. Single Binary:** Shipping `winsounddeck-cli.exe` + `winsounddeck-uri.exe` avoids `AttachConsole(ATTACH_PARENT_PROCESS)` quirks in CMD/PowerShell and keeps `WinSoundDeck.exe` focused on GUI/tray responsibilities.
+- **No Always-On Network Surface:** Reuses the existing local Named Pipe instead of opening a localhost HTTP/WebSocket port; a loopback REST/WS adapter can still be layered on the same daemon handlers later if two-way live button state push is needed.

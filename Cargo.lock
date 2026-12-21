@@ -83,6 +83,7 @@ dependencies = [
  "audio-core",
  "serde",
  "serde_json",
+ "winreg",
 ]
 
 [[package]]

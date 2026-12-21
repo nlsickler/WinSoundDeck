@@ -16,7 +16,8 @@ use tauri::{Manager, WindowEvent};
 use commands::AppIconCache;
 use tray::{setup_tray, spawn_tray_sync_loop, TrayPresetCache};
 use window_state::{
-    capture_window_state, flush_window_state, restore_window_state, show_main_window, WindowState,
+    capture_window_state, flush_window_state, restore_window_state, should_start_minimized,
+    show_main_window, WindowState,
 };
 
 fn main() {
@@ -41,6 +42,11 @@ fn main() {
     audio_core::log_info!("Starting WinSoundDeck UI");
     install_ctrl_c_daemon_shutdown();
 
+    let start_minimized = should_start_minimized(std::env::args().skip(1));
+    if start_minimized {
+        audio_core::log_info!("Launching minimized to system tray (--minimized)");
+    }
+
     let last_window_state = Arc::new(Mutex::new(None::<WindowState>));
     let setup_win_state = Arc::clone(&last_window_state);
     let event_win_state = Arc::clone(&last_window_state);
@@ -57,7 +63,9 @@ fn main() {
             setup_tray(app, setup_win_state)?;
             spawn_tray_sync_loop(app.handle().clone());
 
-            show_main_window(app.handle());
+            if !start_minimized {
+                show_main_window(app.handle());
+            }
             Ok(())
         })
         .on_window_event(move |window, event| match event {

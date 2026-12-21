@@ -10,14 +10,19 @@ winsounddeck-cli - Control WinSoundDeck presets from the command line
 
 USAGE:
     winsounddeck-cli [OPTIONS] <COMMAND>
+    winsounddeck-cli [OPTIONS] --uri <winsounddeck://...>
 
 COMMANDS:
     preset list [--json]            List configured presets and active state
     preset apply <id-or-name>       Apply a preset by ID or case-insensitive name
     preset clear                    Deactivate the currently active preset
     preset status [--json]          Show the currently active preset
+    uri register                    Register HKCU\\Software\\Classes\\winsounddeck handler
+    uri unregister                  Remove HKCU\\Software\\Classes\\winsounddeck handler
+    uri status [--json]             Show URI handler registration status
 
 OPTIONS:
+    --uri <winsounddeck://...>      Execute a winsounddeck:// preset URI
     --no-autostart                  Do not auto-start WinSoundDeck when unreachable
     --pipe <pipe_name>              Override the daemon named pipe path
     -h, --help                      Print help information
@@ -37,8 +42,16 @@ pub enum PresetCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UriCommand {
+    Register,
+    Unregister,
+    Status { json: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Preset(PresetCommand),
+    Uri(UriCommand),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +128,46 @@ fn parse_preset_command(positionals: &[String], json: bool) -> Result<PresetComm
     }
 }
 
+fn parse_uri_command(positionals: &[String], json: bool) -> Result<UriCommand, String> {
+    let Some(subcommand) = positionals.first().map(String::as_str) else {
+        return Err(
+            "Missing subcommand for 'uri' (expected: register, unregister, or status)".to_string(),
+        );
+    };
+    let rest = &positionals[1..];
+    match subcommand {
+        "register" => {
+            if json {
+                return Err("Option '--json' is not supported for 'uri register'".to_string());
+            }
+            if let Some(extra) = rest.first() {
+                return Err(format!("Unexpected argument '{extra}' for 'uri register'"));
+            }
+            Ok(UriCommand::Register)
+        }
+        "unregister" => {
+            if json {
+                return Err("Option '--json' is not supported for 'uri unregister'".to_string());
+            }
+            if let Some(extra) = rest.first() {
+                return Err(format!(
+                    "Unexpected argument '{extra}' for 'uri unregister'"
+                ));
+            }
+            Ok(UriCommand::Unregister)
+        }
+        "status" => {
+            if let Some(extra) = rest.first() {
+                return Err(format!("Unexpected argument '{extra}' for 'uri status'"));
+            }
+            Ok(UriCommand::Status { json })
+        }
+        other => Err(format!(
+            "Unknown 'uri' subcommand '{other}' (expected: register, unregister, or status)"
+        )),
+    }
+}
+
 pub fn parse_args<I, S>(args: I) -> Result<CliOutcome, String>
 where
     I: IntoIterator<Item = S>,
@@ -124,6 +177,7 @@ where
     let mut pipe_name = DEFAULT_PIPE_NAME.to_string();
     let mut no_autostart = false;
     let mut json = false;
+    let mut uri_arg: Option<String> = None;
     let mut positionals: Vec<String> = Vec::new();
     let mut end_of_options = false;
 
@@ -144,6 +198,21 @@ where
             "--json" => {
                 json = true;
             }
+            "--uri" => {
+                if uri_arg.is_some() {
+                    return Err("Option '--uri' can only be specified once".to_string());
+                }
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "Option '--uri' requires a value".to_string())?;
+                uri_arg = Some(value);
+            }
+            s if s.starts_with("--uri=") => {
+                if uri_arg.is_some() {
+                    return Err("Option '--uri' can only be specified once".to_string());
+                }
+                uri_arg = Some(s["--uri=".len()..].to_string());
+            }
             "--pipe" => {
                 let value = iter
                     .next()
@@ -163,14 +232,32 @@ where
         }
     }
 
+    if let Some(raw_uri) = uri_arg {
+        if !positionals.is_empty() {
+            return Err("Option '--uri' cannot be combined with positional commands".to_string());
+        }
+        if json {
+            return Err("Option '--json' is not supported with '--uri'".to_string());
+        }
+        let preset_cmd = crate::uri::parse_uri(&raw_uri)?;
+        return Ok(CliOutcome::Run(CliConfig {
+            command: Command::Preset(preset_cmd),
+            pipe_name,
+            no_autostart,
+        }));
+    }
+
     let Some(group) = positionals.first().map(String::as_str) else {
-        return Err("Missing command (expected: preset)".to_string());
+        return Err("Missing command (expected: preset or uri)".to_string());
     };
 
     let command = match group {
         "preset" => Command::Preset(parse_preset_command(&positionals[1..], json)?),
+        "uri" => Command::Uri(parse_uri_command(&positionals[1..], json)?),
         other => {
-            return Err(format!("Unknown command '{other}' (expected: preset)"));
+            return Err(format!(
+                "Unknown command '{other}' (expected: preset or uri)"
+            ));
         }
     };
 
@@ -322,10 +409,82 @@ mod tests {
     }
 
     #[test]
+    fn parses_uri_flag_and_uri_management_subcommands() {
+        assert_eq!(
+            parse(&["--uri", "winsounddeck://preset/apply/%F0%9F%8E%A7%20Desk"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Preset(PresetCommand::Apply {
+                    target: "🎧 Desk".to_string(),
+                }),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["--no-autostart", "--uri=winsounddeck://preset/clear"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Preset(PresetCommand::Clear),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: true,
+            }))
+        );
+        assert_eq!(
+            parse(&["uri", "register"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Uri(UriCommand::Register),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["uri", "unregister"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Uri(UriCommand::Unregister),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["uri", "status"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Uri(UriCommand::Status { json: false }),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["uri", "status", "--json"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Uri(UriCommand::Status { json: true }),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+    }
+
+    #[test]
     fn rejects_invalid_arguments() {
         let invalid_cases: &[&[&str]] = &[
             &[],
             &["preset"],
+            &["uri"],
+            &["uri", "bogus"],
+            &["uri", "register", "--json"],
+            &["uri", "register", "extra"],
+            &["uri", "unregister", "--json"],
+            &["uri", "unregister", "extra"],
+            &["uri", "status", "extra"],
+            &["--uri"],
+            &["--uri="],
+            &["--uri", "http://bad"],
+            &["--uri", "winsounddeck://preset/clear", "preset", "list"],
+            &["--uri", "winsounddeck://preset/clear", "--json"],
+            &[
+                "--uri",
+                "winsounddeck://preset/clear",
+                "--uri",
+                "winsounddeck://preset/clear",
+            ],
             &["unknown"],
             &["preset", "bogus"],
             &["preset", "apply"],

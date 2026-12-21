@@ -110,12 +110,29 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+pub(crate) fn should_start_minimized<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == "--minimized")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        is_position_visible_on_monitors, load_window_state, save_window_state, WindowState,
+        is_position_visible_on_monitors, load_window_state, save_window_state,
+        should_start_minimized, WindowState,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn should_start_minimized_detects_flag() {
+        assert!(!should_start_minimized::<[&str; 0], &str>([]));
+        assert!(!should_start_minimized(["--other", "minimized"]));
+        assert!(should_start_minimized(["--minimized"]));
+        assert!(should_start_minimized(["--foo", "--minimized", "--bar"]));
+    }
 
     #[test]
     fn window_state_round_trips_and_validates_monitor_bounds() {

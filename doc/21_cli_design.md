@@ -1,6 +1,6 @@
 # Feature Design: CLI & URI Preset Control
 
-**Status:** Draft — Architectural Review  
+**Status:** Implemented  
 **Date:** 2026-12-21  
 **Related:** [10_architecture.md](10_architecture.md), [04_design_decisions.md](04_design_decisions.md)
 
@@ -63,6 +63,9 @@ winsounddeck-cli preset list [--json]
 winsounddeck-cli preset apply <id-or-name>
 winsounddeck-cli preset clear
 winsounddeck-cli preset status [--json]
+winsounddeck-cli uri register
+winsounddeck-cli uri unregister
+winsounddeck-cli uri status [--json]
 winsounddeck-cli --uri <winsounddeck://...>
 ```
 
@@ -114,9 +117,10 @@ Yes—and to ensure `audio-daemon` never runs orphaned without the UI/tray tool:
 - The CLI polls `Ping` briefly until the daemon pipe is ready, then sends the preset command and exits.
 
 ### Suppressing Console Flash on `winsounddeck://` Invocation
-To keep URI handling inside `winsounddeck-cli.exe` (separation of concerns) without flashing a console window when Windows launches it via `ShellExecute`:
-- **Primary approach:** Build `winsounddeck-cli.exe` with `#![windows_subsystem = "windows"]` and call `AttachConsole(ATTACH_PARENT_PROCESS)` at startup when **not** running `--uri` (or whenever a parent console/redirected handle exists). Terminal/script runs attach cleanly to the caller's `stdout`/`stderr`, while `ShellExecute` URI invocations have no parent console and create zero console window.
-- **Fallback if `AttachConsole` has CMD quirks:** Keep `winsounddeck-cli.exe` as a pure console binary and register a tiny `windows_subsystem = "windows"` shim (`winsounddeck-uri.exe`) that spawns `winsounddeck-cli.exe --uri "%1"` with `CREATE_NO_WINDOW`.
+To keep URI handling inside `winsounddeck-cli.exe` (separation of concerns) without flashing a console window when Windows launches it via `ShellExecute`, we use the **dedicated GUI-subsystem shim (`winsounddeck-uri.exe`)** approach:
+- `winsounddeck-cli.exe` remains a standard `console` subsystem binary so interactive PowerShell / CMD calls wait for completion, print `stdout`/`stderr` cleanly, and populate `$LASTEXITCODE` without `WINDOWS_GUI` prompt quirks.
+- `winsounddeck-uri.exe` (built with `#![windows_subsystem = "windows"]`) is registered under `HKCU\Software\Classes\winsounddeck\shell\open\command` and spawns sibling `winsounddeck-cli.exe --uri "%1"` with `CREATE_NO_WINDOW` (`0x0800_0000`), waits for exit, logs non-zero failures to `winsounddeck.log`, and propagates the child's exit code with zero console flash.
+- `winsounddeck-cli uri register`, `uri unregister`, and `uri status [--json]` manage the per-user HKCU registration directly without requiring the daemon pipe.
 
 ---
 
@@ -131,8 +135,8 @@ For professionalism and clarity across Task Manager, CLI usage, and Windows sett
 
 ## 7. Resolved Design Decisions
 
-1. **Executable names:** `WinSoundDeck.exe` (GUI) + `winsounddeck-cli.exe` (CLI).
-2. **URI routing:** Route `winsounddeck://` through `winsounddeck-cli.exe` (not `WinSoundDeck.exe`) for clean separation of concerns, suppressing console flash via `windows_subsystem = "windows"` + `AttachConsole(ATTACH_PARENT_PROCESS)` (or a `CREATE_NO_WINDOW` shim if needed).
+1. **Executable names:** `WinSoundDeck.exe` (GUI) + `winsounddeck-cli.exe` (CLI) + `winsounddeck-uri.exe` (GUI-subsystem URI launcher shim).
+2. **URI routing:** Route `winsounddeck://` through `winsounddeck-uri.exe` -> `winsounddeck-cli.exe --uri` (not `WinSoundDeck.exe`) for clean separation of concerns, suppressing console flash with `#![windows_subsystem = "windows"]` + `CREATE_NO_WINDOW`.
 3. **UI window visibility on auto-start:** Start `WinSoundDeck.exe` **minimized** to the system tray (`--minimized`) when auto-started by the CLI/URI.
 
 ---
@@ -153,8 +157,8 @@ For professionalism and clarity across Task Manager, CLI usage, and Windows sett
 - [x] **Tests & shell verification:** Add full unit and integration tests for CLI parsing, IPC round-trips, and preset resolution, and verify end-to-end with shell commands against a running daemon.
 
 #### Phase 3 — Custom URI Scheme & Auto-Start UX *(Should Have — Commit Checkpoint)*
-- [ ] **Auto-start UI minimized on CLI/URI call:** Add `--minimized` support to `WinSoundDeck.exe` (start hidden in system tray); when the daemon pipe is unreachable, `winsounddeck-cli.exe` spawns `WinSoundDeck.exe --minimized` and polls `Ping` before sending the preset command.
-- [ ] **Custom URI scheme (`winsounddeck://`):** Add `--uri <winsounddeck://...>` to `winsounddeck-cli.exe` with UTF-8 percent-decoding for `winsounddeck://preset/apply/<target>` and `winsounddeck://preset/clear`, suppress console flash on `ShellExecute` invocation, and register `HKCU\Software\Classes\winsounddeck`.
+- [x] **Auto-start UI minimized on CLI/URI call:** Add `--minimized` support to `WinSoundDeck.exe` (start hidden in system tray); when the daemon pipe is unreachable, `winsounddeck-cli.exe` spawns `WinSoundDeck.exe --minimized` and polls `Ping` before sending the preset command.
+- [x] **Custom URI scheme (`winsounddeck://`):** Add `--uri <winsounddeck://...>` and `uri register|unregister|status [--json]` to `winsounddeck-cli.exe` with UTF-8 percent-decoding for `winsounddeck://preset/apply/<target>` and `winsounddeck://preset/clear`, suppress console flash via GUI-subsystem `winsounddeck-uri.exe` spawning `winsounddeck-cli.exe --uri` with `CREATE_NO_WINDOW`, and register `HKCU\Software\Classes\winsounddeck`.
 
 ### Backlog
 - [ ] **`Could Have` — In-app URI registration button / status:** Surface URI handler registration status and a one-click "Register `winsounddeck://` handler" button in WinSoundDeck settings (especially for portable builds).

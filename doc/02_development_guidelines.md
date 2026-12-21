@@ -36,7 +36,7 @@ crates/
   audio-core/     # Shared Windows Core Audio (COM/WASAPI) wrappers, loopback tee, icon extraction, presets, IPC
   audio-daemon/   # Background service, named-pipe server, hot-plug watcher, app settings store
   audio-ui/       # Tauri v2 desktop & system tray application (HTML/CSS/JS frontend)
-  audio-cli/      # Standalone console CLI (winsounddeck-cli.exe) for preset control over IPC
+  audio-cli/      # Standalone CLI (winsounddeck-cli.exe) & URI shim (winsounddeck-uri.exe) for preset control over IPC
 doc/
   00_high_level_spec.md
   01_available_alternatives.md
@@ -82,5 +82,6 @@ Then build both distribution targets into `dist\`:
 
 - `dist\WinSoundDeck-portable.exe`: Self-contained single executable (`--features portable`, self-spawns with `--daemon`).
 - `dist\winsounddeck-cli.exe`: Standalone console CLI binary for scripting and control-deck preset control.
-- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `WinSoundDeck.exe` + `winsounddeck-daemon.exe` + `winsounddeck-cli.exe` sidecars with pre-install/pre-uninstall process cleanup hooks.
+- `dist\winsounddeck-uri.exe`: GUI-subsystem URI launcher shim invoked by `HKCU\Software\Classes\winsounddeck` with zero console flash.
+- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `WinSoundDeck.exe` + `winsounddeck-daemon.exe` + `winsounddeck-cli.exe` + `winsounddeck-uri.exe` sidecars with pre-install/pre-uninstall process cleanup hooks.
 - Use `-PortableOnly` or `-InstallerOnly` to build a single target. For tagging and publishing releases, see [doc/05_create_release.md](05_create_release.md).

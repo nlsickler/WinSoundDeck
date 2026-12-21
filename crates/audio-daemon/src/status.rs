@@ -14,6 +14,7 @@ const INTERNAL_EXES: &[&str] = &[
     "winsounddeck.exe",
     "winsounddeck-daemon.exe",
     "winsounddeck-cli.exe",
+    "winsounddeck-uri.exe",
     "winsounddeck-portable.exe",
     "audio-ui.exe",
     "audio-daemon.exe",

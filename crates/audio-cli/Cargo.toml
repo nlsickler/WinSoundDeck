@@ -12,7 +12,12 @@ path = "src/lib.rs"
 name = "winsounddeck-cli"
 path = "src/main.rs"
 
+[[bin]]
+name = "winsounddeck-uri"
+path = "src/bin/winsounddeck-uri.rs"
+
 [dependencies]
 audio-core = { path = "../audio-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+winreg = "0.56"
