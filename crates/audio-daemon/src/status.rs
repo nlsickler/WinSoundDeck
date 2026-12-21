@@ -10,11 +10,22 @@ use audio_core::{
 use crate::app_settings::{AppSettingsStore, KnownEndpoint};
 use crate::state::DaemonState;
 
-const INTERNAL_EXES: &[&str] = &["audio-daemon.exe", "audio-ui.exe"];
+const INTERNAL_EXES: &[&str] = &[
+    "winsounddeck.exe",
+    "winsounddeck-daemon.exe",
+    "winsounddeck-cli.exe",
+    "winsounddeck-portable.exe",
+    "audio-ui.exe",
+    "audio-daemon.exe",
+];
+
+pub(crate) fn is_internal_exe(exe_name: &str) -> bool {
+    let lower = exe_name.to_ascii_lowercase();
+    INTERNAL_EXES.contains(&lower.as_str())
+}
 
 fn is_internal_session(exe_name: &str, root_exe_name: &str) -> bool {
-    INTERNAL_EXES.contains(&exe_name.to_ascii_lowercase().as_str())
-        || INTERNAL_EXES.contains(&root_exe_name.to_ascii_lowercase().as_str())
+    is_internal_exe(exe_name) || is_internal_exe(root_exe_name)
 }
 
 pub fn is_pid_active(eps: &[AudioEndpoint], pid: u32) -> bool {
@@ -408,5 +419,24 @@ mod tests {
         assert!(!endpoints[1].is_connected);
         assert!(endpoints[1].is_bluetooth);
         assert_eq!(endpoints[1].last_seen, Some(900));
+    }
+
+    #[test]
+    fn is_internal_exe_matches_new_and_legacy_names_case_insensitively() {
+        for name in [
+            "WinSoundDeck.exe",
+            "winsounddeck.exe",
+            "winsounddeck-daemon.exe",
+            "WinSoundDeck-Daemon.EXE",
+            "winsounddeck-cli.exe",
+            "WinSoundDeck-Portable.exe",
+            "audio-ui.exe",
+            "AUDIO-DAEMON.EXE",
+        ] {
+            assert!(is_internal_exe(name), "expected internal exe: {name}");
+        }
+        for name in ["spotify.exe", "discord.exe", "explorer.exe"] {
+            assert!(!is_internal_exe(name), "unexpected internal exe: {name}");
+        }
     }
 }

@@ -162,7 +162,7 @@ pub struct DaemonStatus {
     pub include_disconnected: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetSummary {
     pub id: String,
     pub name: String,

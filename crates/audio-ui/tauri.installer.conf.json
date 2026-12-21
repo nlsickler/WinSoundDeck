@@ -3,7 +3,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "externalBin": ["binaries/audio-daemon"],
+    "externalBin": ["binaries/winsounddeck-daemon"],
     "windows": {
       "nsis": {
         "installerHooks": "nsis-hooks.nsh"

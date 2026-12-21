@@ -22,6 +22,6 @@ Use **Red → Green → Refactor** as the default workflow for all new features,
 
 ## 2. Build, Process, & Git Hygiene
 
-- **Running Processes on Windows:** If `audio-ui.exe` or `audio-daemon.exe` is running and locks `target\debug\*.exe` during a build, stop `audio-ui` and `audio-daemon` cleanly before rebuilding.
+- **Running Processes on Windows:** If `WinSoundDeck.exe` or `winsounddeck-daemon.exe` (or legacy `audio-ui.exe` / `audio-daemon.exe`) is running and locks `target\debug\*.exe` during a build, stop them cleanly before rebuilding.
 - **Verification Gate:** Never report a task complete until `.\scripts\lint.ps1`, `cargo build --workspace --offline`, and `cargo test --workspace --offline` pass after the final edit.
 - **Commit Changes:** Commit completed, verified work with clear conventional commit messages (e.g., `feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`).

@@ -14,8 +14,7 @@ use audio_core::SingleInstanceGuard;
 use tauri::{Manager, WindowEvent};
 
 use commands::AppIconCache;
-use daemon_ipc::ensure_daemon_running;
-use tray::{refresh_tray_menu, setup_tray};
+use tray::{setup_tray, spawn_tray_sync_loop, TrayPresetCache};
 use window_state::{
     capture_window_state, flush_window_state, restore_window_state, show_main_window, WindowState,
 };
@@ -48,19 +47,15 @@ fn main() {
 
     tauri::Builder::default()
         .manage(AppIconCache::default())
+        .manage(TrayPresetCache::default())
         .setup(move |app| {
             if let Some(win) = app.get_webview_window("main") {
                 restore_window_state(&win);
             }
 
-            // Keep Tauri's STA setup hook non-blocking; spawn daemon & populate presets off-thread.
+            // Keep Tauri's STA setup hook non-blocking; spawn daemon & keep tray presets synced off-thread.
             setup_tray(app, setup_win_state)?;
-
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                ensure_daemon_running();
-                refresh_tray_menu(&handle);
-            });
+            spawn_tray_sync_loop(app.handle().clone());
 
             show_main_window(app.handle());
             Ok(())

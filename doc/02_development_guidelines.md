@@ -57,10 +57,10 @@ cargo build --workspace --offline
 cargo test --workspace --offline
 ```
 
-To launch the UI (automatically starts `audio-daemon.exe` if not already running):
+To launch the UI (automatically starts `winsounddeck-daemon.exe` if not already running):
 
 ```powershell
-.\target\debug\audio-ui.exe
+.\target\debug\WinSoundDeck.exe
 ```
 
 ### Release Packaging (Portable & Installer)
@@ -80,5 +80,5 @@ Then build both distribution targets into `dist\`:
 ```
 
 - `dist\WinSoundDeck-portable.exe`: Self-contained single executable (`--features portable`, self-spawns with `--daemon`).
-- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `audio-ui.exe` + `audio-daemon.exe` sidecar with pre-install/pre-uninstall process cleanup hooks.
+- `dist\WinSoundDeck_<version>_x64-setup.exe`: NSIS installer bundling `WinSoundDeck.exe` + `winsounddeck-daemon.exe` sidecar with pre-install/pre-uninstall process cleanup hooks.
 - Use `-PortableOnly` or `-InstallerOnly` to build a single target. For tagging and publishing releases, see [doc/05_create_release.md](05_create_release.md).

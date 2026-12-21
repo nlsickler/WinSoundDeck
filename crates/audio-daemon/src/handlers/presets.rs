@@ -3,11 +3,54 @@ use std::sync::{Arc, Mutex};
 use audio_core::ipc::IpcResponse;
 use audio_core::{
     log_error, log_info, resolve_root_exe_name, AppLoopbackRule, AppRouteRule, AppVolumeRule,
-    AudioEnumerator, DataFlow, DeviceRole, EndpointTarget, LoopbackTee, Preset, PresetEngine,
+    AudioEnumerator, DataFlow, DeviceRole, EndpointTarget, LoopbackTee, Preset, PresetConfig,
+    PresetEngine,
 };
 
 use super::ipc_ok;
 use crate::state::DaemonState;
+use crate::status::is_internal_exe;
+
+pub(super) fn resolve_preset<'a>(
+    presets: &'a [Preset],
+    target: &str,
+) -> Result<&'a Preset, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Preset target cannot be empty".to_string());
+    }
+    if let Some(exact) = presets.iter().find(|p| p.id == trimmed) {
+        return Ok(exact);
+    }
+    let needle = trimmed.to_lowercase();
+    let matches: Vec<&Preset> = presets
+        .iter()
+        .filter(|p| p.name.trim().to_lowercase() == needle)
+        .collect();
+    match matches.as_slice() {
+        [] => Err(format!("Preset '{trimmed}' not found")),
+        [single] => Ok(*single),
+        many => {
+            let ids = many
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(format!(
+                "Preset name '{trimmed}' is ambiguous (matches IDs: {ids}). Specify a preset ID instead."
+            ))
+        }
+    }
+}
+
+pub(super) fn activate_preset_selection(
+    config: &mut PresetConfig,
+    target: &str,
+) -> Result<Preset, String> {
+    let preset = resolve_preset(&config.presets, target)?.clone();
+    config.active_preset_id = Some(preset.id.clone());
+    Ok(preset)
+}
 
 pub(super) fn rename_preset(
     presets: &mut [Preset],
@@ -108,28 +151,26 @@ fn unique_preset_id(existing: &[Preset], name: &str) -> String {
 pub(super) fn handle_apply_preset(
     enumerator: &AudioEnumerator,
     state: &Arc<Mutex<DaemonState>>,
-    id: String,
+    target: String,
 ) -> (IpcResponse, bool) {
     let preset = {
         let mut guard = state.lock().expect("state lock");
-        let Some(preset) = guard.config.presets.iter().find(|p| p.id == id).cloned() else {
-            return (
-                IpcResponse::Error {
-                    message: format!("Preset '{id}' not found"),
-                },
-                false,
-            );
+        let preset = match activate_preset_selection(&mut guard.config, &target) {
+            Ok(p) => p,
+            Err(message) => {
+                return (IpcResponse::Error { message }, false);
+            }
         };
-        guard.config.active_preset_id = Some(id.clone());
         let path = guard.config_path.clone();
         let _ = guard.config.save_to_file(&path);
         preset
     };
+    let resolved_id = preset.id.clone();
 
     let snapshot = match PresetEngine::new(enumerator).apply_preset(&preset) {
         Ok(s) => s,
         Err(e) => {
-            log_error!("ApplyPreset(id={id}) failed: {e}");
+            log_error!("ApplyPreset(id={resolved_id}) failed: {e}");
             return (
                 IpcResponse::Error {
                     message: e.to_string(),
@@ -203,7 +244,7 @@ pub(super) fn handle_apply_preset(
         drop(old_loopbacks);
     }
 
-    log_info!("ApplyPreset(id={id}) applied");
+    log_info!("ApplyPreset(id={resolved_id}) applied");
     (IpcResponse::Ok, false)
 }
 
@@ -284,10 +325,10 @@ pub(super) fn handle_save_current_as_preset(
                         }
                         let root =
                             resolve_root_exe_name(s.pid).unwrap_or_else(|| s.exe_name.clone());
-                        let lower = root.to_ascii_lowercase();
-                        if matches!(lower.as_str(), "audio-daemon.exe" | "audio-ui.exe") {
+                        if is_internal_exe(&root) {
                             continue;
                         }
+                        let lower = root.to_ascii_lowercase();
                         if seen_ep_exes.insert(lower.clone()) {
                             app_rules.push(AppVolumeRule {
                                 executable_name: root.clone(),
@@ -420,5 +461,67 @@ mod tests {
         reorder_presets(&mut presets, &["c".into(), "a".into()]);
         let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["c", "a", "b"]);
+    }
+
+    #[test]
+    fn resolve_preset_matches_exact_id_first() {
+        let presets = vec![preset("speakers", "Renamed"), preset("other", "speakers")];
+        let matched = resolve_preset(&presets, "speakers").expect("exact id match");
+        assert_eq!(matched.id, "speakers");
+        let trimmed = resolve_preset(&presets, "  speakers  ").expect("trimmed id match");
+        assert_eq!(trimmed.id, "speakers");
+    }
+
+    #[test]
+    fn resolve_preset_matches_case_insensitive_and_unicode_names() {
+        let presets = vec![
+            preset("spkr", "Speakers"),
+            preset("cafe", "Café Mode"),
+            preset("desk-spk", "🔈 Desk"),
+            preset("desk-hp", "🎧 Desk"),
+        ];
+        assert_eq!(resolve_preset(&presets, "speakers").unwrap().id, "spkr");
+        assert_eq!(resolve_preset(&presets, "  SPEAKERS ").unwrap().id, "spkr");
+        assert_eq!(resolve_preset(&presets, "café mode").unwrap().id, "cafe");
+        assert_eq!(resolve_preset(&presets, "CAFÉ MODE").unwrap().id, "cafe");
+        assert_eq!(resolve_preset(&presets, "🔈 desk").unwrap().id, "desk-spk");
+        assert_eq!(resolve_preset(&presets, "🎧 Desk").unwrap().id, "desk-hp");
+    }
+
+    #[test]
+    fn resolve_preset_reports_ambiguity_empty_and_not_found() {
+        let presets = vec![
+            preset("gaming", "Gaming"),
+            preset("gaming-2", "gaming"),
+            preset("work", "Work"),
+        ];
+        let err = resolve_preset(&presets, "GAMING").unwrap_err();
+        assert!(err.contains("gaming"), "error should list first id: {err}");
+        assert!(
+            err.contains("gaming-2"),
+            "error should list second id: {err}"
+        );
+        assert!(resolve_preset(&presets, "   ").is_err());
+        assert_eq!(
+            resolve_preset(&presets, "missing").unwrap_err(),
+            "Preset 'missing' not found"
+        );
+    }
+
+    #[test]
+    fn activate_preset_selection_stores_canonical_id_and_is_idempotent() {
+        let mut config = audio_core::PresetConfig {
+            version: "1.0.0".to_string(),
+            active_preset_id: None,
+            presets: vec![preset("preset-1", "Speakers")],
+        };
+
+        let first = activate_preset_selection(&mut config, "speakers").expect("first apply");
+        assert_eq!(first.id, "preset-1");
+        assert_eq!(config.active_preset_id.as_deref(), Some("preset-1"));
+
+        let second = activate_preset_selection(&mut config, "SPEAKERS").expect("second apply");
+        assert_eq!(second.id, "preset-1");
+        assert_eq!(config.active_preset_id.as_deref(), Some("preset-1"));
     }
 }

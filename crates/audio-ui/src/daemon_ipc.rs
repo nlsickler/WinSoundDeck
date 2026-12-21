@@ -70,14 +70,14 @@ pub fn daemon_launch_command(current_exe: Option<&Path>) -> (PathBuf, &'static [
     {
         let exe = current_exe
             .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("audio-ui.exe"));
+            .unwrap_or_else(|| PathBuf::from("WinSoundDeck.exe"));
         (exe, &["--daemon"])
     }
     #[cfg(not(feature = "portable"))]
     {
         let daemon_path = current_exe
-            .and_then(|p| p.parent().map(|dir| dir.join("audio-daemon.exe")))
-            .unwrap_or_else(|| PathBuf::from("audio-daemon.exe"));
+            .and_then(|p| p.parent().map(|dir| dir.join("winsounddeck-daemon.exe")))
+            .unwrap_or_else(|| PathBuf::from("winsounddeck-daemon.exe"));
         (daemon_path, &[])
     }
 }
@@ -118,17 +118,23 @@ mod tests {
 
     #[test]
     fn daemon_launch_command_matches_build_mode() {
-        let exe = Path::new("C:\\Apps\\audio-ui.exe");
+        let exe = Path::new("C:\\Apps\\WinSoundDeck.exe");
         let (path, args) = daemon_launch_command(Some(exe));
         #[cfg(feature = "portable")]
         {
             assert_eq!(path, exe);
             assert_eq!(args, &["--daemon"]);
+            let (fallback, fb_args) = daemon_launch_command(None);
+            assert_eq!(fallback, Path::new("WinSoundDeck.exe"));
+            assert_eq!(fb_args, &["--daemon"]);
         }
         #[cfg(not(feature = "portable"))]
         {
-            assert_eq!(path, Path::new("C:\\Apps\\audio-daemon.exe"));
+            assert_eq!(path, Path::new("C:\\Apps\\winsounddeck-daemon.exe"));
             assert!(args.is_empty());
+            let (fallback, fb_args) = daemon_launch_command(None);
+            assert_eq!(fallback, Path::new("winsounddeck-daemon.exe"));
+            assert!(fb_args.is_empty());
         }
     }
 }

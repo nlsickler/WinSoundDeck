@@ -144,9 +144,9 @@ For professionalism and clarity across Task Manager, CLI usage, and Windows sett
 ### Approved
 
 #### Phase 1 — Cleanup & Foundation *(Independent Commit Checkpoint)*
-- [ ] **Executable naming cleanup:** Rename `audio-ui.exe` → `WinSoundDeck.exe` and align `daemon_launch_command`, build/release scripts, and documentation.
-- [ ] **Tray sync (`crates/audio-ui/src/tray.rs`):** Refresh the tray menu checkmark (`✓`) whenever `active_preset_id` changes externally (via CLI/URI or main WebView), not just on tray-menu clicks.
-- [ ] **Preset resolution by `id` or `name` (`audio-daemon`):** Update `ApplyPreset` (in `crates/audio-daemon/src/handlers/presets.rs`) to match exact `preset.id` first, then case-insensitive exact `preset.name` (returning an explicit error on ambiguous names).
+- [x] **Executable naming cleanup:** Rename `audio-ui.exe` → `WinSoundDeck.exe` and `audio-daemon.exe` → `winsounddeck-daemon.exe`, and align `daemon_launch_command`, build/release scripts, and documentation.
+- [x] **Tray sync (`crates/audio-ui/src/tray.rs`):** Refresh the tray menu checkmark (`✓`) whenever `active_preset_id` changes externally (via CLI/URI or main WebView), not just on tray-menu clicks.
+- [x] **Preset resolution by `id` or `name` (`audio-daemon`):** Update `ApplyPreset` (in `crates/audio-daemon/src/handlers/presets.rs`) to match exact `preset.id` first, then case-insensitive exact `preset.name` (returning an explicit error on ambiguous names).
 
 #### Phase 2 — Core CLI *(Must Have — Commit Checkpoint)*
 - [ ] **Separate CLI executable (`crates/audio-cli` / `winsounddeck-cli.exe`):** Implement `preset list [--json]`, `preset apply <id-or-name>`, `preset clear`, `preset status [--json]`, and `--no-autostart` over `audio-core::ipc` (`\\.\pipe\winsounddeck-daemon`).

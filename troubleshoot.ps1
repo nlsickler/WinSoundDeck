@@ -181,7 +181,7 @@ $hangs = Get-WinEvent -FilterHashtable @{
     ProviderName = 'Application Hang'
     StartTime    = $since
 } -ErrorAction SilentlyContinue |
-Where-Object { $_.Message -match 'audio-ui|audio-daemon' -or $_.Id -eq 1002 } |
+Where-Object { $_.Message -match 'WinSoundDeck|winsounddeck-daemon|winsounddeck-cli|audio-ui|audio-daemon' -or $_.Id -eq 1002 } |
 Select-Object -First 10 TimeCreated, Id, Message |
 Format-List | Out-String
 $null = $sb.AppendLine($(if ($hangs.Trim()) { $hangs.TrimEnd() } else { "(none)" }))

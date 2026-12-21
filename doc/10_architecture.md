@@ -17,7 +17,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **`audio-core`** | Windows Core Audio / COM / WinRT wrappers, named-pipe IPC framing & protocol types, preset engine, logging, icon extraction, single-instance guard | [`lib.rs`](../crates/audio-core/src/lib.rs), [`preset/mod.rs`](../crates/audio-core/src/preset/mod.rs), [`ipc/pipe.rs`](../crates/audio-core/src/ipc/pipe.rs) |
 | **`audio-daemon`** | Headless background service owning `DaemonState`, request dispatch, debounced persistence, status merging, loopback registry, and WASAPI event watcher | [`lib.rs`](../crates/audio-daemon/src/lib.rs), [`state.rs`](../crates/audio-daemon/src/state.rs), [`watcher.rs`](../crates/audio-daemon/src/watcher.rs) |
-| **`audio-ui`** | Tauri v2 desktop & tray app (`--daemon` in `portable` feature builds, or sidecar `audio-daemon.exe`), async IPC commands, and vanilla JS frontend | [`main.rs`](../crates/audio-ui/src/main.rs), [`commands.rs`](../crates/audio-ui/src/commands.rs), [`ui/app.js`](../crates/audio-ui/ui/app.js) |
+| **`audio-ui`** | Tauri v2 desktop & tray app (`WinSoundDeck.exe`; `--daemon` in `portable` feature builds, or sidecar `winsounddeck-daemon.exe`), async IPC commands, and vanilla JS frontend | [`main.rs`](../crates/audio-ui/src/main.rs), [`commands.rs`](../crates/audio-ui/src/commands.rs), [`ui/app.js`](../crates/audio-ui/ui/app.js) |
 
 ---
 
@@ -54,7 +54,7 @@ sequenceDiagram
     Cmd-->>JS: "Resolve or reportUiError() toast"
 ```
 
-- **Sidecar launch:** `daemon_ipc::ensure_daemon_running()` pings `DEFAULT_PIPE_NAME`. If unreachable, `daemon_launch_command()` spawns `audio-daemon.exe` (or `audio-ui.exe --daemon` when compiled with the `portable` feature) with `CREATE_NO_WINDOW`.
+- **Sidecar launch:** `daemon_ipc::ensure_daemon_running()` pings `DEFAULT_PIPE_NAME`. If unreachable, `daemon_launch_command()` spawns `winsounddeck-daemon.exe` (or `WinSoundDeck.exe --daemon` when compiled with the `portable` feature) with `CREATE_NO_WINDOW`.
 - **Non-blocking UI:** Tauri commands wrap `ipc_call` inside `tauri::async_runtime::spawn_blocking` (`ipc_call_async`) so pipe waits never block the Tauri main/UI thread.
 - **Concurrent pipe server:** `serve_named_pipe_concurrent` (`crates/audio-core/src/ipc/pipe.rs`) dispatches incoming connections across worker threads so slow COM calls do not stall fast `GetPeaks` / `GetStatus` requests behind them.
 - **Error surfacing:** `ipc_call()` logs transport errors (`DEBUG` for `GetPeaks`, `ERROR` for all other requests) and `IpcResponse::Error` payloads; the frontend routes failures through `reportUiError()` (`crates/audio-ui/ui/dom.js`) to display a toast.
@@ -77,7 +77,7 @@ flowchart LR
   - `GetStatus` refreshes endpoints, sessions, defaults, active preset state, and loopbacks.
   - `GetPeaks` runs on a fast cadence for live meter bars (`collect_peaks()` in `crates/audio-daemon/src/handlers/mod.rs`), querying `ep.peak_value()` and active render `s.peak_value()`.
 - **Offline & visibility merging (`crates/audio-daemon/src/status.rs`):**
-  - `collect_raw_status()` enumerates live Render/Capture endpoints and active render sessions (filtering internal `audio-daemon.exe` / `audio-ui.exe` sessions).
+  - `collect_raw_status()` enumerates live Render/Capture endpoints and active render sessions (filtering internal `WinSoundDeck.exe` / `winsounddeck-daemon.exe` / `winsounddeck-cli.exe` / `winsounddeck-portable.exe` and legacy `audio-ui.exe` / `audio-daemon.exe` sessions via `is_internal_exe`).
   - `merge_daemon_state()` merges cached offline endpoints (`merge_known_offline_endpoints`) from `AppSettingsStore::known_endpoints`, applies `allowed` visibility flags (`apply_allowed_flags`), populates `last_seen` timestamps, and merges active `LoopbackRegistry` streams with persisted `secondary_outputs`.
 - **Newly connected devices:** `AppSettingsStore` remembers connected endpoints (`app_settings/endpoints.rs`), defaulting newly discovered devices to allowed/visible while preserving explicit user hides.
 
