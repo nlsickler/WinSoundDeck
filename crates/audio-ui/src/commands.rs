@@ -291,6 +291,20 @@ pub async fn set_include_disconnected(include: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn start_daemon(app: AppHandle) -> Result<(), String> {
+    let started = tauri::async_runtime::spawn_blocking(crate::daemon_ipc::ensure_daemon_running)
+        .await
+        .map_err(|e| format!("Start daemon task failed: {e}"))?;
+    if !started {
+        return Err("WinSoundDeck daemon failed to start or respond on named pipe".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_tray_menu(&app);
+    });
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

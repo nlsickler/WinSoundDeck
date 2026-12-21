@@ -1,5 +1,10 @@
 import { invokeAction, isUserInteracting, reportUiError, setupTabs } from "./dom.js";
-import { scalePeak } from "./app_utils.js";
+import {
+  daemonBannerState,
+  daemonStartButtonState,
+  scalePeak,
+  shouldPollPeaks,
+} from "./app_utils.js";
 import {
   hasActiveAppsFilters,
   renderAppsTab,
@@ -18,10 +23,45 @@ import { setupAppSettingsTab } from "./settings_tab.js";
 const { invoke } = window.__TAURI__.core;
 
 let includeDisconnected = false;
+let daemonOnline = true;
 let currentTab = "apps";
 let appSearchQuery = "";
 const appIconCache = new Map();
 const iconFetchInFlight = new Set();
+
+function applyDaemonOnlineState(online) {
+  const state = daemonBannerState(online);
+  daemonOnline = state.online;
+  const banner = document.getElementById("daemon-offline-banner");
+  if (banner) banner.classList.toggle("collapsed", state.bannerCollapsed);
+  const badge = document.getElementById("daemon-badge");
+  if (badge) {
+    if (state.online) {
+      badge.className = "badge badge-ok collapsed";
+    } else {
+      badge.textContent = "⚠️";
+      badge.title = "Daemon Offline";
+      badge.className = "badge badge-offline";
+    }
+  }
+}
+
+function setupDaemonOfflineBanner() {
+  const startBtn = document.getElementById("daemon-start-btn");
+  if (!startBtn) return;
+  startBtn.onclick = async () => {
+    const busy = daemonStartButtonState(true);
+    startBtn.disabled = busy.disabled;
+    startBtn.textContent = busy.label;
+    try {
+      await invokeAction("start_daemon", {}, { onRefresh: refreshAll, context: "Start Daemon" });
+    } finally {
+      const idle = daemonStartButtonState(false);
+      startBtn.disabled = idle.disabled;
+      startBtn.textContent = idle.label;
+    }
+  };
+}
 
 function updateFilterUi() {
   const fabWrap = document.getElementById("filter-fab-wrap");
@@ -156,13 +196,12 @@ async function refreshAll(force = false) {
     return;
   }
   refreshInFlight = true;
-  const badge = document.getElementById("daemon-badge");
   try {
     const [status, presetData] = await Promise.all([
       invoke("get_status"),
       invoke("list_presets"),
     ]);
-    badge.className = "badge badge-ok collapsed";
+    applyDaemonOnlineState(true);
 
     includeDisconnected = Boolean(status.include_disconnected);
     updateFilterUi();
@@ -201,9 +240,7 @@ async function refreshAll(force = false) {
     document.getElementById("count-devices").textContent = String(visibleRender.length);
     document.getElementById("count-system").textContent = String(visibleIO.length);
   } catch (err) {
-    badge.textContent = "⚠️";
-    badge.title = "Daemon Offline";
-    badge.className = "badge badge-offline";
+    applyDaemonOnlineState(false);
     console.error("IPC error:", err);
   } finally {
     refreshInFlight = false;
@@ -226,6 +263,7 @@ setupTabs((tab) => {
   currentTab = tab;
   updateFilterUi();
 });
+setupDaemonOfflineBanner();
 setupFilterMenu();
 setupAppsTabControls(refreshAll, updateFilterUi);
 setupDevicesTabControls(refreshAll, updateFilterUi);
@@ -236,7 +274,7 @@ document.getElementById("refresh-btn").onclick = () => refreshAll(true);
 
 let peaksInFlight = false;
 async function pollPeaks() {
-  if (document.hidden || peaksInFlight) return;
+  if (!shouldPollPeaks(document.hidden, daemonOnline, peaksInFlight)) return;
   peaksInFlight = true;
   try {
     const peaks = await invoke("get_peaks");

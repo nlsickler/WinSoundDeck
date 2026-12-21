@@ -23,9 +23,9 @@ pub struct TrayPresetCache(Mutex<Option<TrayPresetSnapshot>>);
 
 pub(crate) fn should_update_tray_menu(
     cached: &Option<TrayPresetSnapshot>,
-    next: &TrayPresetSnapshot,
+    next: &Option<TrayPresetSnapshot>,
 ) -> bool {
-    cached.as_ref() != Some(next)
+    cached != next
 }
 
 pub fn build_tray_menu_with_presets(
@@ -77,9 +77,7 @@ fn fetch_preset_snapshot() -> Option<TrayPresetSnapshot> {
 }
 
 pub fn refresh_tray_menu(app: &AppHandle) {
-    let Some(next) = fetch_preset_snapshot() else {
-        return;
-    };
+    let next = fetch_preset_snapshot();
     let Some(tray) = app.tray_by_id("main-tray") else {
         return;
     };
@@ -92,10 +90,10 @@ pub fn refresh_tray_menu(app: &AppHandle) {
     if !changed {
         return;
     }
-    if let Ok(menu) = build_tray_menu_with_presets(app, Some(next.clone())) {
+    if let Ok(menu) = build_tray_menu_with_presets(app, next.clone()) {
         if tray.set_menu(Some(menu)).is_ok() {
             if let Ok(mut cached) = cache.0.lock() {
-                *cached = Some(next);
+                *cached = next;
             }
         }
     }
@@ -180,39 +178,43 @@ mod tests {
     }
 
     #[test]
-    fn should_update_tray_menu_detects_only_real_changes() {
-        let initial = (
+    fn should_update_tray_menu_detects_only_real_changes_and_offline_reset() {
+        let initial = Some((
             Some("a".to_string()),
             vec![summary("a", "Alpha"), summary("b", "Beta")],
-        );
+        ));
         let mut cache: Option<TrayPresetSnapshot> = None;
+        assert!(!should_update_tray_menu(&cache, &None));
         assert!(should_update_tray_menu(&cache, &initial));
 
-        cache = Some(initial.clone());
+        cache = initial.clone();
         assert!(!should_update_tray_menu(&cache, &initial));
 
-        let active_changed = (
+        // Daemon went offline -> rebuild menu with None to clear stale presets.
+        assert!(should_update_tray_menu(&cache, &None));
+
+        let active_changed = Some((
             Some("b".to_string()),
             vec![summary("a", "Alpha"), summary("b", "Beta")],
-        );
+        ));
         assert!(should_update_tray_menu(&cache, &active_changed));
 
-        let active_cleared = (None, vec![summary("a", "Alpha"), summary("b", "Beta")]);
+        let active_cleared = Some((None, vec![summary("a", "Alpha"), summary("b", "Beta")]));
         assert!(should_update_tray_menu(&cache, &active_cleared));
 
-        let renamed = (
+        let renamed = Some((
             Some("a".to_string()),
             vec![summary("a", "Alpha 2"), summary("b", "Beta")],
-        );
+        ));
         assert!(should_update_tray_menu(&cache, &renamed));
 
-        let reordered = (
+        let reordered = Some((
             Some("a".to_string()),
             vec![summary("b", "Beta"), summary("a", "Alpha")],
-        );
+        ));
         assert!(should_update_tray_menu(&cache, &reordered));
 
-        let emptied = (None, Vec::new());
+        let emptied = Some((None, Vec::new()));
         assert!(should_update_tray_menu(&cache, &emptied));
     }
 }

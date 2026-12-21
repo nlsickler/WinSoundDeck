@@ -1,16 +1,20 @@
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use audio_core::ipc::{IpcRequest, IpcResponse, PresetSummary};
 use serde::Serialize;
 
 use crate::autostart::default_autostart;
 use crate::cli::{
-    parse_args, version_text, CliOutcome, Command, PresetCommand, UriCommand, EXIT_ERROR, EXIT_OK,
-    EXIT_UNREACHABLE, EXIT_USAGE, HELP_TEXT,
+    parse_args, version_text, CliOutcome, Command, DaemonCommand, PresetCommand, UriCommand,
+    EXIT_ERROR, EXIT_OK, EXIT_UNREACHABLE, EXIT_USAGE, HELP_TEXT,
 };
 use crate::registry::{
     query_uri_handler, register_uri_handler, unregister_uri_handler, DEFAULT_URI_REG_SUBKEY,
 };
+
+const DAEMON_STOP_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const DAEMON_STOP_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -47,6 +51,12 @@ struct PresetListJson<'a> {
 struct PresetStatusJson<'a> {
     active_preset_id: Option<&'a str>,
     active_preset_name: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct DaemonStatusJson<'a> {
+    running: bool,
+    pipe: &'a str,
 }
 
 #[derive(Serialize)]
@@ -122,6 +132,18 @@ pub fn format_preset_status_json(
     })
 }
 
+pub fn format_daemon_status_human(running: bool, pipe_name: &str) -> String {
+    let state = if running { "running" } else { "stopped" };
+    format!("Daemon status: {state} ({pipe_name})\n")
+}
+
+pub fn format_daemon_status_json(running: bool, pipe_name: &str) -> String {
+    to_pretty_json_line(&DaemonStatusJson {
+        running,
+        pipe: pipe_name,
+    })
+}
+
 pub fn format_uri_status_human(command: Option<&str>) -> String {
     match command {
         Some(cmd) => format!("Registered: HKCU\\{DEFAULT_URI_REG_SUBKEY}\nCommand: {cmd}\n"),
@@ -187,6 +209,78 @@ pub fn handle_response(cmd: &PresetCommand, resp: IpcResponse) -> CliOutput {
     }
 }
 
+fn poll_for_stopped<F>(pipe_name: &str, timeout: Duration, poll_interval: Duration, ping: &mut F)
+where
+    F: FnMut(&str, &IpcRequest) -> std::io::Result<IpcResponse>,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        if ping(pipe_name, &IpcRequest::Ping).is_err() {
+            return;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        std::thread::sleep(poll_interval.min(remaining));
+    }
+}
+
+fn handle_daemon_command<F, A>(
+    cmd: &DaemonCommand,
+    pipe_name: &str,
+    sender: &mut F,
+    autostart: A,
+) -> CliOutput
+where
+    F: FnMut(&str, &IpcRequest) -> std::io::Result<IpcResponse>,
+    A: FnOnce(&str) -> Result<(), String>,
+{
+    match cmd {
+        DaemonCommand::Status { json } => {
+            let running = matches!(sender(pipe_name, &IpcRequest::Ping), Ok(IpcResponse::Pong));
+            let text = if *json {
+                format_daemon_status_json(running, pipe_name)
+            } else {
+                format_daemon_status_human(running, pipe_name)
+            };
+            CliOutput::ok(text)
+        }
+        DaemonCommand::Start => {
+            if matches!(sender(pipe_name, &IpcRequest::Ping), Ok(IpcResponse::Pong)) {
+                return CliOutput::ok("WinSoundDeck daemon is already running\n");
+            }
+            match autostart(pipe_name) {
+                Ok(()) => CliOutput::ok("Started WinSoundDeck daemon\n"),
+                Err(err) => CliOutput::err(
+                    EXIT_UNREACHABLE,
+                    format!("Failed to start WinSoundDeck daemon: {err}\n"),
+                ),
+            }
+        }
+        DaemonCommand::Stop => match sender(pipe_name, &IpcRequest::Shutdown) {
+            Err(_) => CliOutput::ok("WinSoundDeck daemon is already stopped\n"),
+            Ok(IpcResponse::Ok) => {
+                poll_for_stopped(
+                    pipe_name,
+                    DAEMON_STOP_WAIT_TIMEOUT,
+                    DAEMON_STOP_POLL_INTERVAL,
+                    sender,
+                );
+                CliOutput::ok("Stopped WinSoundDeck daemon\n")
+            }
+            Ok(IpcResponse::Error { message }) => {
+                CliOutput::err(EXIT_ERROR, format!("{message}\n"))
+            }
+            Ok(other) => CliOutput::err(
+                EXIT_ERROR,
+                format!("Unexpected response from daemon: {other:?}\n"),
+            ),
+        },
+    }
+}
+
 fn handle_uri_command(cmd: &UriCommand) -> CliOutput {
     match cmd {
         UriCommand::Register => {
@@ -247,6 +341,9 @@ where
 
     let preset_cmd = match config.command {
         Command::Preset(preset_cmd) => preset_cmd,
+        Command::Daemon(ref daemon_cmd) => {
+            return handle_daemon_command(daemon_cmd, &config.pipe_name, &mut sender, autostart);
+        }
         Command::Uri(ref uri_cmd) => return handle_uri_command(uri_cmd),
     };
 
@@ -258,7 +355,7 @@ where
                 return CliOutput::err(
                     EXIT_UNREACHABLE,
                     format!(
-                        "WinSoundDeck daemon is unreachable at '{}': {initial_err}\nStart WinSoundDeck.exe and try again.\n",
+                        "WinSoundDeck daemon is unreachable at '{}': {initial_err}\nRun 'winsounddeck-cli daemon start' and try again.\n",
                         config.pipe_name
                     ),
                 );
@@ -500,12 +597,12 @@ mod tests {
                     "not running",
                 ))
             },
-            |_| Err("Could not find WinSoundDeck.exe".to_string()),
+            |_| Err("Could not find winsounddeck-daemon.exe".to_string()),
         );
         assert_eq!(start_failed.exit_code, EXIT_UNREACHABLE);
         assert!(start_failed
             .stderr
-            .contains("Could not find WinSoundDeck.exe"));
+            .contains("Could not find winsounddeck-daemon.exe"));
 
         // Still unreachable after autostart returns EXIT_UNREACHABLE.
         let still_down = run_with_backend(
@@ -520,5 +617,152 @@ mod tests {
         );
         assert_eq!(still_down.exit_code, EXIT_UNREACHABLE);
         assert!(still_down.stderr.contains("after auto-start"));
+    }
+
+    #[test]
+    fn formats_daemon_status_human_and_json() {
+        let pipe = r"\\.\pipe\wsd-test";
+        assert_eq!(
+            format_daemon_status_human(true, pipe),
+            format!("Daemon status: running ({pipe})\n")
+        );
+        assert_eq!(
+            format_daemon_status_human(false, pipe),
+            format!("Daemon status: stopped ({pipe})\n")
+        );
+
+        let running: serde_json::Value =
+            serde_json::from_str(&format_daemon_status_json(true, pipe)).expect("valid json");
+        assert_eq!(running["running"], true);
+        assert_eq!(running["pipe"], pipe);
+
+        let stopped: serde_json::Value =
+            serde_json::from_str(&format_daemon_status_json(false, pipe)).expect("valid json");
+        assert_eq!(stopped["running"], false);
+        assert_eq!(stopped["pipe"], pipe);
+    }
+
+    #[test]
+    fn run_with_backend_handles_daemon_lifecycle_idempotently() {
+        let pipe = r"\\.\pipe\wsd-lifecycle";
+
+        // daemon status never auto-starts and exits 0 whether running or stopped.
+        let status_stopped = run_with_backend(
+            ["--pipe", pipe, "daemon", "status", "--json"],
+            |_, req| {
+                assert!(matches!(req, IpcRequest::Ping));
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+            },
+            |_| panic!("daemon status must not autostart"),
+        );
+        assert_eq!(status_stopped.exit_code, EXIT_OK);
+        let parsed: serde_json::Value = serde_json::from_str(&status_stopped.stdout).unwrap();
+        assert_eq!(parsed["running"], false);
+        assert_eq!(parsed["pipe"], pipe);
+
+        let status_running = run_with_backend(
+            ["--pipe", pipe, "daemon", "status"],
+            |_, req| {
+                assert!(matches!(req, IpcRequest::Ping));
+                Ok(IpcResponse::Pong)
+            },
+            |_| panic!("daemon status must not autostart"),
+        );
+        assert_eq!(status_running.exit_code, EXIT_OK);
+        assert_eq!(
+            status_running.stdout,
+            format!("Daemon status: running ({pipe})\n")
+        );
+
+        // daemon start when already running is idempotent and does not spawn.
+        let start_already = run_with_backend(
+            ["--pipe", pipe, "daemon", "start"],
+            |_, _| Ok(IpcResponse::Pong),
+            |_| panic!("must not spawn when already running"),
+        );
+        assert_eq!(start_already.exit_code, EXIT_OK);
+        assert_eq!(
+            start_already.stdout,
+            "WinSoundDeck daemon is already running\n"
+        );
+
+        // daemon start when stopped spawns daemon and returns 0.
+        let mut started_pipe = None;
+        let start_ok = run_with_backend(
+            ["--pipe", pipe, "daemon", "start"],
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
+            |p| {
+                started_pipe = Some(p.to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(start_ok.exit_code, EXIT_OK);
+        assert_eq!(start_ok.stdout, "Started WinSoundDeck daemon\n");
+        assert_eq!(started_pipe.as_deref(), Some(pipe));
+
+        // daemon start failure returns EXIT_UNREACHABLE.
+        let start_err = run_with_backend(
+            ["--pipe", pipe, "daemon", "start"],
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
+            |_| Err("binary missing".to_string()),
+        );
+        assert_eq!(start_err.exit_code, EXIT_UNREACHABLE);
+        assert!(start_err
+            .stderr
+            .contains("Failed to start WinSoundDeck daemon"));
+        assert!(start_err.stderr.contains("binary missing"));
+
+        // daemon stop when already stopped is idempotent and never auto-starts.
+        let stop_already = run_with_backend(
+            ["--pipe", pipe, "daemon", "stop"],
+            |_, req| {
+                assert!(matches!(req, IpcRequest::Shutdown));
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "already stopped",
+                ))
+            },
+            |_| panic!("daemon stop must not autostart"),
+        );
+        assert_eq!(stop_already.exit_code, EXIT_OK);
+        assert_eq!(
+            stop_already.stdout,
+            "WinSoundDeck daemon is already stopped\n"
+        );
+
+        // daemon stop sends Shutdown and waits until Ping fails.
+        let mut ping_checks = 0;
+        let stop_ok = run_with_backend(
+            ["--pipe", pipe, "daemon", "stop"],
+            |_, req| match req {
+                IpcRequest::Shutdown => Ok(IpcResponse::Ok),
+                IpcRequest::Ping => {
+                    ping_checks += 1;
+                    if ping_checks < 2 {
+                        Ok(IpcResponse::Pong)
+                    } else {
+                        Err(std::io::Error::new(std::io::ErrorKind::NotFound, "stopped"))
+                    }
+                }
+                other => panic!("unexpected request: {other:?}"),
+            },
+            |_| panic!("daemon stop must not autostart"),
+        );
+        assert_eq!(stop_ok.exit_code, EXIT_OK);
+        assert_eq!(stop_ok.stdout, "Stopped WinSoundDeck daemon\n");
+        assert_eq!(ping_checks, 2);
+
+        // daemon stop surfaces daemon error response as EXIT_ERROR.
+        let stop_err = run_with_backend(
+            ["--pipe", pipe, "daemon", "stop"],
+            |_, _| {
+                Ok(IpcResponse::Error {
+                    message: "shutdown denied".to_string(),
+                })
+            },
+            |_| panic!("daemon stop must not autostart"),
+        );
+        assert_eq!(stop_err.exit_code, EXIT_ERROR);
+        assert!(stop_err.stderr.contains("shutdown denied"));
     }
 }

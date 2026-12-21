@@ -3,11 +3,40 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use audio_core::ipc::{send_ipc_request, IpcRequest, IpcResponse, DEFAULT_PIPE_NAME};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static DAEMON_OFFLINE_LOGGED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransportFailureLog {
+    Suppress,
+    WarnOfflineTransition,
+    ErrorUserAction,
+}
+
+fn is_background_poll_request(req: &IpcRequest) -> bool {
+    matches!(
+        req,
+        IpcRequest::GetStatus | IpcRequest::ListPresets | IpcRequest::GetPeaks
+    )
+}
+
+fn classify_transport_failure(is_poll: bool, was_offline: bool) -> TransportFailureLog {
+    if is_poll {
+        if was_offline {
+            TransportFailureLog::Suppress
+        } else {
+            TransportFailureLog::WarnOfflineTransition
+        }
+    } else {
+        TransportFailureLog::ErrorUserAction
+    }
+}
 
 fn ipc_request_label(req: &IpcRequest) -> &'static str {
     match req {
@@ -41,15 +70,24 @@ fn ipc_request_label(req: &IpcRequest) -> &'static str {
 
 pub fn ipc_call(req: IpcRequest) -> Result<IpcResponse, String> {
     let label = ipc_request_label(&req);
+    let is_poll = is_background_poll_request(&req);
     let resp = send_ipc_request(DEFAULT_PIPE_NAME, &req).map_err(|e| {
         let msg = e.to_string();
-        if matches!(req, IpcRequest::GetPeaks) {
-            audio_core::log_debug!("IPC {label} transport failed: {msg}");
-        } else {
-            audio_core::log_error!("IPC {label} transport failed: {msg}");
+        let was_offline = DAEMON_OFFLINE_LOGGED.swap(true, Ordering::Relaxed);
+        match classify_transport_failure(is_poll, was_offline) {
+            TransportFailureLog::Suppress => {}
+            TransportFailureLog::WarnOfflineTransition => {
+                audio_core::log_warn!("WinSoundDeck daemon unreachable ({label}): {msg}");
+            }
+            TransportFailureLog::ErrorUserAction => {
+                audio_core::log_error!("IPC {label} transport failed: {msg}");
+            }
         }
         msg
     })?;
+    if DAEMON_OFFLINE_LOGGED.swap(false, Ordering::Relaxed) {
+        audio_core::log_info!("Reconnected to WinSoundDeck daemon");
+    }
     match resp {
         IpcResponse::Error { message } => {
             audio_core::log_error!("IPC {label} returned error: {message}");
@@ -82,12 +120,15 @@ pub fn daemon_launch_command(current_exe: Option<&Path>) -> (PathBuf, &'static [
     }
 }
 
-pub fn ensure_daemon_running() {
+pub fn ensure_daemon_running() -> bool {
     if matches!(
         send_ipc_request(DEFAULT_PIPE_NAME, &IpcRequest::Ping),
         Ok(IpcResponse::Pong)
     ) {
-        return;
+        if DAEMON_OFFLINE_LOGGED.swap(false, Ordering::Relaxed) {
+            audio_core::log_info!("Reconnected to WinSoundDeck daemon");
+        }
+        return true;
     }
 
     let current_exe = std::env::current_exe().ok();
@@ -104,16 +145,24 @@ pub fn ensure_daemon_running() {
                 send_ipc_request(DEFAULT_PIPE_NAME, &IpcRequest::Ping),
                 Ok(IpcResponse::Pong)
             ) {
-                break;
+                if DAEMON_OFFLINE_LOGGED.swap(false, Ordering::Relaxed) {
+                    audio_core::log_info!("Reconnected to WinSoundDeck daemon");
+                }
+                return true;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::daemon_launch_command;
+    use super::{
+        classify_transport_failure, daemon_launch_command, is_background_poll_request,
+        TransportFailureLog,
+    };
+    use audio_core::ipc::IpcRequest;
     use std::path::Path;
 
     #[test]
@@ -136,5 +185,33 @@ mod tests {
             assert_eq!(fallback, Path::new("winsounddeck-daemon.exe"));
             assert!(fb_args.is_empty());
         }
+    }
+
+    #[test]
+    fn transport_failure_logging_suppresses_repeated_poll_failures() {
+        assert!(is_background_poll_request(&IpcRequest::GetStatus));
+        assert!(is_background_poll_request(&IpcRequest::ListPresets));
+        assert!(is_background_poll_request(&IpcRequest::GetPeaks));
+        assert!(!is_background_poll_request(&IpcRequest::ClearActivePreset));
+
+        // First poll failure warns once; subsequent poll failures stay quiet.
+        assert_eq!(
+            classify_transport_failure(true, false),
+            TransportFailureLog::WarnOfflineTransition
+        );
+        assert_eq!(
+            classify_transport_failure(true, true),
+            TransportFailureLog::Suppress
+        );
+
+        // User-initiated commands always log errors even if daemon is already offline.
+        assert_eq!(
+            classify_transport_failure(false, false),
+            TransportFailureLog::ErrorUserAction
+        );
+        assert_eq!(
+            classify_transport_failure(false, true),
+            TransportFailureLog::ErrorUserAction
+        );
     }
 }

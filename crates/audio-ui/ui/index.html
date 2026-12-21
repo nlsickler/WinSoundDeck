@@ -27,6 +27,14 @@
     </div>
   </section>
 
+  <section id="daemon-offline-banner" class="daemon-offline-banner collapsed" role="alert">
+    <div class="daemon-offline-copy">
+      <strong class="daemon-offline-title">Audio daemon is stopped</strong>
+      <span class="daemon-offline-desc">Audio routing, loopbacks, and presets are paused until the background daemon is running.</span>
+    </div>
+    <button id="daemon-start-btn" type="button" class="btn-primary daemon-start-btn">Start Daemon</button>
+  </section>
+
   <nav class="tabs" role="tablist">
     <button class="tab-btn active" data-tab="apps" role="tab" aria-selected="true" title="Applications">
       Apps <span id="count-apps" class="tab-count">0</span>

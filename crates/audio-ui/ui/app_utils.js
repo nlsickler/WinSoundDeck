@@ -138,3 +138,24 @@ export function formatLastSeen(ep, nowSec = Math.floor(Date.now() / 1000)) {
   if (diff < 86400) return `Last seen ${Math.floor(diff / 3600)}h ago`;
   return `Last seen ${Math.floor(diff / 86400)}d ago`;
 }
+
+export function shouldPollPeaks(hidden, daemonOnline, inFlight) {
+  return Boolean(!hidden && daemonOnline && !inFlight);
+}
+
+export function daemonBannerState(online) {
+  const isOnline = Boolean(online);
+  return {
+    online: isOnline,
+    bannerCollapsed: isOnline,
+    badgeCollapsed: isOnline,
+  };
+}
+
+export function daemonStartButtonState(starting) {
+  const isStarting = Boolean(starting);
+  return {
+    disabled: isStarting,
+    label: isStarting ? "Starting..." : "Start Daemon",
+  };
+}

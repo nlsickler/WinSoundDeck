@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_IO_PENDING,
-    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    CloseHandle, GetHandleInformation, SetHandleInformation, ERROR_BROKEN_PIPE,
+    ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT,
     INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{
@@ -14,7 +15,8 @@ use windows::Win32::Storage::FileSystem::{
     OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Console::{
-    SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
+    GetStdHandle, SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
+    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
@@ -29,6 +31,51 @@ use super::protocol::{IpcRequest, IpcResponse};
 
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\winsounddeck-daemon";
 pub const DEFAULT_IPC_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Temporarily clears `HANDLE_FLAG_INHERIT` on the current process's standard handles so a
+/// detached child spawned with `Stdio::null()` does not inherit redirected pipe handles and
+/// keep a caller's `ReadToEnd()` / `Command::output()` blocked until the child exits.
+pub fn with_non_inheritable_stdio<R>(f: impl FnOnce() -> R) -> R {
+    struct RestoreGuard(Vec<(HANDLE, u32)>);
+    impl Drop for RestoreGuard {
+        fn drop(&mut self) {
+            for (handle, flags) in self.0.drain(..) {
+                // SAFETY: Restoring original `HANDLE_FLAG_INHERIT` on the same valid std handle.
+                unsafe {
+                    let _ = SetHandleInformation(
+                        handle,
+                        HANDLE_FLAG_INHERIT.0,
+                        HANDLE_FLAGS(flags & HANDLE_FLAG_INHERIT.0),
+                    );
+                }
+            }
+        }
+    }
+
+    let mut saved = Vec::new();
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: Querying standard handles for the current process is safe.
+        let Ok(handle) = (unsafe { GetStdHandle(id) }) else {
+            continue;
+        };
+        if handle.is_invalid() {
+            continue;
+        }
+        let mut flags = 0u32;
+        // SAFETY: `handle` is valid and `flags` points to a valid local `u32`.
+        let got_info = unsafe { GetHandleInformation(handle, &mut flags) }.is_ok();
+        if got_info && (flags & HANDLE_FLAG_INHERIT.0) != 0 {
+            // SAFETY: Clearing `HANDLE_FLAG_INHERIT` on our own valid standard handle is safe.
+            if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }
+                .is_ok()
+            {
+                saved.push((handle, flags));
+            }
+        }
+    }
+    let _guard = RestoreGuard(saved);
+    f()
+}
 
 /// Registers a Windows console control handler (`Ctrl+C`, `Ctrl+Break`, console close)
 /// that sends `IpcRequest::Shutdown` to `DEFAULT_PIPE_NAME` before exiting the process.

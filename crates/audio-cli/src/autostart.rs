@@ -3,49 +3,78 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use audio_core::ipc::{IpcRequest, IpcResponse};
+use audio_core::ipc::{IpcRequest, IpcResponse, DEFAULT_PIPE_NAME};
 
-pub const UI_EXE_ENV: &str = "WINSOUNDDECK_UI_EXE";
+pub const DAEMON_EXE_ENV: &str = "WINSOUNDDECK_DAEMON_EXE";
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub fn resolve_ui_exe_with(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaemonLaunch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+fn push_pipe_args(args: &mut Vec<String>, pipe_name: &str) {
+    if pipe_name != DEFAULT_PIPE_NAME {
+        args.push("--pipe".to_string());
+        args.push(pipe_name.to_string());
+    }
+}
+
+pub fn resolve_daemon_launch_with(
     env_override: Option<&str>,
     current_exe: Option<&Path>,
-) -> Result<PathBuf, String> {
+    pipe_name: &str,
+) -> Result<DaemonLaunch, String> {
     if let Some(raw) = env_override {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
+            let mut args = Vec::new();
+            push_pipe_args(&mut args, pipe_name);
+            return Ok(DaemonLaunch {
+                program: PathBuf::from(trimmed),
+                args,
+            });
         }
     }
 
     let dir = current_exe.and_then(Path::parent).ok_or_else(|| {
-        "Could not determine directory of winsounddeck-cli.exe to locate WinSoundDeck.exe"
+        "Could not determine directory of winsounddeck-cli.exe to locate winsounddeck-daemon.exe"
             .to_string()
     })?;
 
-    let installed = dir.join("WinSoundDeck.exe");
-    if installed.exists() {
-        return Ok(installed);
+    let daemon = dir.join("winsounddeck-daemon.exe");
+    if daemon.exists() {
+        let mut args = Vec::new();
+        push_pipe_args(&mut args, pipe_name);
+        return Ok(DaemonLaunch {
+            program: daemon,
+            args,
+        });
     }
 
     let portable = dir.join("WinSoundDeck-portable.exe");
     if portable.exists() {
-        return Ok(portable);
+        let mut args = vec!["--daemon".to_string()];
+        push_pipe_args(&mut args, pipe_name);
+        return Ok(DaemonLaunch {
+            program: portable,
+            args,
+        });
     }
 
     Err(format!(
-        "Could not find WinSoundDeck.exe or WinSoundDeck-portable.exe in '{}'",
+        "Could not find winsounddeck-daemon.exe or WinSoundDeck-portable.exe in '{}'",
         dir.display()
     ))
 }
 
-pub fn resolve_ui_exe() -> Result<PathBuf, String> {
-    let env_override = std::env::var(UI_EXE_ENV).ok();
+pub fn resolve_daemon_launch(pipe_name: &str) -> Result<DaemonLaunch, String> {
+    let env_override = std::env::var(DAEMON_EXE_ENV).ok();
     let current_exe = std::env::current_exe().ok();
-    resolve_ui_exe_with(env_override.as_deref(), current_exe.as_deref())
+    resolve_daemon_launch_with(env_override.as_deref(), current_exe.as_deref(), pipe_name)
 }
 
 pub fn poll_for_pong<F>(
@@ -74,21 +103,23 @@ where
     }
 }
 
-pub fn spawn_minimized(ui_exe: &Path) -> Result<(), String> {
-    Command::new(ui_exe)
-        .arg("--minimized")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("Failed to start '{}' --minimized: {e}", ui_exe.display()))?;
+pub fn spawn_daemon(launch: &DaemonLaunch) -> Result<(), String> {
+    audio_core::ipc::with_non_inheritable_stdio(|| {
+        Command::new(&launch.program)
+            .args(&launch.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    })
+    .map_err(|e| format!("Failed to start '{}': {e}", launch.program.display()))?;
     Ok(())
 }
 
 pub fn default_autostart(pipe_name: &str) -> Result<(), String> {
-    let ui_exe = resolve_ui_exe()?;
-    spawn_minimized(&ui_exe)?;
+    let launch = resolve_daemon_launch(pipe_name)?;
+    spawn_daemon(&launch)?;
     poll_for_pong(
         pipe_name,
         DEFAULT_WAIT_TIMEOUT,
@@ -102,7 +133,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_ui_exe_prefers_env_override_then_installed_then_portable() {
+    fn resolve_daemon_launch_prefers_env_override_then_daemon_then_portable() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -111,30 +142,81 @@ mod tests {
             std::env::temp_dir().join(format!("wsd_autostart_{}_{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cli_exe = dir.join("winsounddeck-cli.exe");
-        let installed = dir.join("WinSoundDeck.exe");
+        let daemon = dir.join("winsounddeck-daemon.exe");
         let portable = dir.join("WinSoundDeck-portable.exe");
+        let custom_pipe = r"\\.\pipe\wsd-custom-test";
 
-        // Env override wins even when blank/missing siblings exist.
+        // Env override wins with default pipe -> no args.
         assert_eq!(
-            resolve_ui_exe_with(Some(r" C:\custom\MyUI.exe "), Some(&cli_exe)),
-            Ok(PathBuf::from(r"C:\custom\MyUI.exe"))
+            resolve_daemon_launch_with(
+                Some(r" C:\custom\MyDaemon.exe "),
+                Some(&cli_exe),
+                DEFAULT_PIPE_NAME
+            ),
+            Ok(DaemonLaunch {
+                program: PathBuf::from(r"C:\custom\MyDaemon.exe"),
+                args: Vec::new(),
+            })
         );
 
-        // No sibling found -> error.
-        assert!(resolve_ui_exe_with(Some("   "), Some(&cli_exe)).is_err());
-        assert!(resolve_ui_exe_with(None, Some(&cli_exe)).is_err());
-        assert!(resolve_ui_exe_with(None, None).is_err());
+        // Env override with custom pipe appends --pipe <pipe>.
+        assert_eq!(
+            resolve_daemon_launch_with(
+                Some(r"C:\custom\MyDaemon.exe"),
+                Some(&cli_exe),
+                custom_pipe
+            ),
+            Ok(DaemonLaunch {
+                program: PathBuf::from(r"C:\custom\MyDaemon.exe"),
+                args: vec!["--pipe".to_string(), custom_pipe.to_string()],
+            })
+        );
 
-        // Portable fallback works when only WinSoundDeck-portable.exe exists.
+        // No sibling found -> error naming both candidates.
+        let err =
+            resolve_daemon_launch_with(Some("   "), Some(&cli_exe), DEFAULT_PIPE_NAME).unwrap_err();
+        assert!(err.contains("winsounddeck-daemon.exe"));
+        assert!(err.contains("WinSoundDeck-portable.exe"));
+        assert!(resolve_daemon_launch_with(None, Some(&cli_exe), DEFAULT_PIPE_NAME).is_err());
+        assert!(resolve_daemon_launch_with(None, None, DEFAULT_PIPE_NAME).is_err());
+
+        // Portable fallback launches with --daemon (plus --pipe when custom).
         std::fs::write(&portable, b"").unwrap();
         assert_eq!(
-            resolve_ui_exe_with(None, Some(&cli_exe)),
-            Ok(portable.clone())
+            resolve_daemon_launch_with(None, Some(&cli_exe), DEFAULT_PIPE_NAME),
+            Ok(DaemonLaunch {
+                program: portable.clone(),
+                args: vec!["--daemon".to_string()],
+            })
+        );
+        assert_eq!(
+            resolve_daemon_launch_with(None, Some(&cli_exe), custom_pipe),
+            Ok(DaemonLaunch {
+                program: portable,
+                args: vec![
+                    "--daemon".to_string(),
+                    "--pipe".to_string(),
+                    custom_pipe.to_string(),
+                ],
+            })
         );
 
-        // WinSoundDeck.exe takes precedence over portable.
-        std::fs::write(&installed, b"").unwrap();
-        assert_eq!(resolve_ui_exe_with(None, Some(&cli_exe)), Ok(installed));
+        // winsounddeck-daemon.exe takes precedence over portable.
+        std::fs::write(&daemon, b"").unwrap();
+        assert_eq!(
+            resolve_daemon_launch_with(None, Some(&cli_exe), DEFAULT_PIPE_NAME),
+            Ok(DaemonLaunch {
+                program: daemon.clone(),
+                args: Vec::new(),
+            })
+        );
+        assert_eq!(
+            resolve_daemon_launch_with(None, Some(&cli_exe), custom_pipe),
+            Ok(DaemonLaunch {
+                program: daemon,
+                args: vec!["--pipe".to_string(), custom_pipe.to_string()],
+            })
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

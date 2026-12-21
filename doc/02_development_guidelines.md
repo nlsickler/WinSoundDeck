@@ -8,6 +8,7 @@ This document defines the coding standards and architectural rules for the **Aud
 * **Domain-Based Modules:** Group tightly coupled abstractions and helpers into focused modules (e.g., `com.rs`, `enumerator.rs`, `endpoint.rs`, `session.rs`, `policy.rs`, `events.rs`). Avoid both monolithic `lib.rs` files and rigid one-struct-per-file boilerplate.
 * **Crate Root Re-exports:** `lib.rs` declares internal modules and exposes a flat, ergonomic public API via `pub use`.
 * **Core Separation:** Reusable WASAPI/COM logic lives in `crates/audio-core`; `crates/audio-daemon` handles background routing/state, `crates/audio-ui` handles presentation, and `crates/audio-cli` provides a thin console CLI over `audio-core::ipc`.
+* **Idempotency by Default:** State-converging commands across IPC, CLI, URI, and OS integrations (e.g., applying an already-active preset, starting an already-running daemon, stopping an already-stopped daemon, or registering/unregistering registry keys) must converge to the requested target state and succeed (`Ok` / exit code `0`) rather than toggling unexpectedly or failing when already in that state.
 
 ## 2. Narrow `unsafe` Guards & Safety Invariants
 * **Minimal Scope:** Every `windows-rs` COM/Win32 FFI call is `unsafe`, so wrap **only** the FFI call(s) themselves in `unsafe { ... }`. Keep `Vec` allocations, string/path manipulation, control flow, and safe `windows-rs` wrappers (e.g., `.cast()`, `PROPVARIANT::to_string()`) outside `unsafe`.

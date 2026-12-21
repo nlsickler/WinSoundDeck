@@ -57,10 +57,10 @@ sequenceDiagram
     Cmd-->>JS: "Resolve or reportUiError() toast"
 ```
 
-- **Sidecar launch:** `daemon_ipc::ensure_daemon_running()` pings `DEFAULT_PIPE_NAME`. If unreachable, `daemon_launch_command()` spawns `winsounddeck-daemon.exe` (or `WinSoundDeck.exe --daemon` when compiled with the `portable` feature) with `CREATE_NO_WINDOW`.
+- **Sidecar launch & offline recovery:** On startup, `spawn_tray_sync_loop` calls `daemon_ipc::ensure_daemon_running()` (returning `bool`), which pings `DEFAULT_PIPE_NAME` and otherwise spawns `winsounddeck-daemon.exe` (or `WinSoundDeck.exe --daemon` when compiled with the `portable` feature) with `CREATE_NO_WINDOW`. If the daemon stops while `WinSoundDeck.exe` is open, the UI shows `#daemon-offline-banner` with a **Start Daemon** button (`start_daemon` Tauri command), pauses `pollPeaks()`, and `TrayPresetCache` clears stale tray menu presets until reconnection.
 - **Non-blocking UI:** Tauri commands wrap `ipc_call` inside `tauri::async_runtime::spawn_blocking` (`ipc_call_async`) so pipe waits never block the Tauri main/UI thread.
 - **Concurrent pipe server:** `serve_named_pipe_concurrent` (`crates/audio-core/src/ipc/pipe.rs`) dispatches incoming connections across worker threads so slow COM calls do not stall fast `GetPeaks` / `GetStatus` requests behind them.
-- **Error surfacing:** `ipc_call()` logs transport errors (`DEBUG` for `GetPeaks`, `ERROR` for all other requests) and `IpcResponse::Error` payloads; the frontend routes failures through `reportUiError()` (`crates/audio-ui/ui/dom.js`) to display a toast.
+- **Error surfacing & log dedup:** `ipc_call()` logs background poll transport failures (`GetStatus`, `ListPresets`, `GetPeaks`) once on online→offline transition (`WARN`), logs reconnection (`INFO`) once recovered, and logs user-initiated transport or `IpcResponse::Error` failures as `ERROR`; the frontend routes action failures through `reportUiError()` (`crates/audio-ui/ui/dom.js`) to display a toast.
 
 ---
 
@@ -207,10 +207,10 @@ flowchart LR
 - `ui/` — `app.js`, `app_utils.js`, `dom.js`, `apps_tab.js`, `devices_tab.js`, `system_tab.js`, `visibility_tab.js`, `presets_bar.js`, `routing_actions.js`, `routing_row.js`, `settings_tab.js`
 
 ### `crates/audio-cli/src/`
-- `cli.rs` — Pure argument parser (`preset`, `uri`, `--uri`, `--no-autostart`, `--pipe`, `-h`/`--help`, `-V`/`--version`) and exit code constants
+- `cli.rs` — Pure argument parser (`preset`, `daemon`, `uri`, `--uri`, `--no-autostart`, `--pipe`, `-h`/`--help`, `-V`/`--version`) and exit code constants
 - `uri.rs` — Strict UTF-8 percent-decoder and `winsounddeck://` URI parser
 - `registry.rs` — Per-user `HKCU\Software\Classes\winsounddeck` registration, query, and removal via `winreg`
-- `autostart.rs` — UI executable resolution (`WINSOUNDDECK_UI_EXE`, `WinSoundDeck.exe`, `WinSoundDeck-portable.exe`), `--minimized` spawn, and `Ping`/`Pong` polling
-- `runner.rs` — Output formatting (human + JSON), IPC dispatch with auto-start retry, URI management command dispatch, and exit-code mapping (`0`/`1`/`2`/`3`)
+- `autostart.rs` — Headless daemon launch resolution (`WINSOUNDDECK_DAEMON_EXE`, sibling `winsounddeck-daemon.exe`, `WinSoundDeck-portable.exe --daemon`, forwarding `--pipe` when non-default), `CREATE_NO_WINDOW` spawn, and `Ping`/`Pong` polling
+- `runner.rs` — Output formatting (human + JSON), IPC dispatch with auto-start retry, idempotent `daemon start|stop|status` (with post-shutdown pipe-teardown wait), URI management command dispatch, and exit-code mapping (`0`/`1`/`2`/`3`)
 - `main.rs` — Console entrypoint (`winsounddeck-cli.exe`)
 - `bin/winsounddeck-uri.rs` — GUI-subsystem (`windows`) zero-console-flash URI shim invoking `winsounddeck-cli.exe --uri` with `CREATE_NO_WINDOW`

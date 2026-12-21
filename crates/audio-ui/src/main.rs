@@ -111,6 +111,7 @@ fn main() {
             commands::forget_offline_endpoints,
             commands::set_default_endpoint,
             commands::set_include_disconnected,
+            commands::start_daemon,
             commands::get_app_version,
             commands::log_ui_error,
             commands::open_devtools,

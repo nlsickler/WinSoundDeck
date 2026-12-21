@@ -6,6 +6,8 @@ import {
   appDisplayName,
   appIdFor,
   applyAppIcon,
+  daemonBannerState,
+  daemonStartButtonState,
   endpointRoleRank,
   formatLastSeen,
   groupSessionsByApp,
@@ -14,6 +16,7 @@ import {
   pct,
   reorderIdsAt,
   scalePeak,
+  shouldPollPeaks,
   sortEndpointsByRoleAndName,
   stateBadgeFor,
 } from "../ui/app_utils.js";
@@ -151,4 +154,33 @@ test("formatLastSeen formats connected, offline, and relative timestamps", () =>
   assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 300 }, now), "Last seen 5m ago");
   assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 7200 }, now), "Last seen 2h ago");
   assert.equal(formatLastSeen({ is_connected: false, last_seen: now - 172800 }, now), "Last seen 2d ago");
+});
+
+test("shouldPollPeaks pauses while hidden, offline, or in-flight", () => {
+  assert.equal(shouldPollPeaks(false, true, false), true);
+  assert.equal(shouldPollPeaks(true, true, false), false);
+  assert.equal(shouldPollPeaks(false, false, false), false);
+  assert.equal(shouldPollPeaks(false, true, true), false);
+});
+
+test("daemonBannerState and daemonStartButtonState compute UI states", () => {
+  assert.deepEqual(daemonBannerState(true), {
+    online: true,
+    bannerCollapsed: true,
+    badgeCollapsed: true,
+  });
+  assert.deepEqual(daemonBannerState(false), {
+    online: false,
+    bannerCollapsed: false,
+    badgeCollapsed: false,
+  });
+
+  assert.deepEqual(daemonStartButtonState(false), {
+    disabled: false,
+    label: "Start Daemon",
+  });
+  assert.deepEqual(daemonStartButtonState(true), {
+    disabled: true,
+    label: "Starting...",
+  });
 });

@@ -6,7 +6,7 @@ pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_UNREACHABLE: i32 = 3;
 
 pub const HELP_TEXT: &str = "\
-winsounddeck-cli - Control WinSoundDeck presets from the command line
+winsounddeck-cli - Control WinSoundDeck presets and daemon from the command line
 
 USAGE:
     winsounddeck-cli [OPTIONS] <COMMAND>
@@ -17,13 +17,16 @@ COMMANDS:
     preset apply <id-or-name>       Apply a preset by ID or case-insensitive name
     preset clear                    Deactivate the currently active preset
     preset status [--json]          Show the currently active preset
+    daemon start                    Start WinSoundDeck daemon if not already running
+    daemon stop                     Stop WinSoundDeck daemon if running
+    daemon status [--json]          Show WinSoundDeck daemon running status
     uri register                    Register HKCU\\Software\\Classes\\winsounddeck handler
     uri unregister                  Remove HKCU\\Software\\Classes\\winsounddeck handler
     uri status [--json]             Show URI handler registration status
 
 OPTIONS:
     --uri <winsounddeck://...>      Execute a winsounddeck:// preset URI
-    --no-autostart                  Do not auto-start WinSoundDeck when unreachable
+    --no-autostart                  Do not auto-start WinSoundDeck daemon when unreachable
     --pipe <pipe_name>              Override the daemon named pipe path
     -h, --help                      Print help information
     -V, --version                   Print version information
@@ -42,6 +45,13 @@ pub enum PresetCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DaemonCommand {
+    Start,
+    Stop,
+    Status { json: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UriCommand {
     Register,
     Unregister,
@@ -51,6 +61,7 @@ pub enum UriCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Preset(PresetCommand),
+    Daemon(DaemonCommand),
     Uri(UriCommand),
 }
 
@@ -124,6 +135,44 @@ fn parse_preset_command(positionals: &[String], json: bool) -> Result<PresetComm
         }
         other => Err(format!(
             "Unknown 'preset' subcommand '{other}' (expected: list, apply, clear, or status)"
+        )),
+    }
+}
+
+fn parse_daemon_command(positionals: &[String], json: bool) -> Result<DaemonCommand, String> {
+    let Some(subcommand) = positionals.first().map(String::as_str) else {
+        return Err(
+            "Missing subcommand for 'daemon' (expected: start, stop, or status)".to_string(),
+        );
+    };
+    let rest = &positionals[1..];
+    match subcommand {
+        "start" => {
+            if json {
+                return Err("Option '--json' is not supported for 'daemon start'".to_string());
+            }
+            if let Some(extra) = rest.first() {
+                return Err(format!("Unexpected argument '{extra}' for 'daemon start'"));
+            }
+            Ok(DaemonCommand::Start)
+        }
+        "stop" => {
+            if json {
+                return Err("Option '--json' is not supported for 'daemon stop'".to_string());
+            }
+            if let Some(extra) = rest.first() {
+                return Err(format!("Unexpected argument '{extra}' for 'daemon stop'"));
+            }
+            Ok(DaemonCommand::Stop)
+        }
+        "status" => {
+            if let Some(extra) = rest.first() {
+                return Err(format!("Unexpected argument '{extra}' for 'daemon status'"));
+            }
+            Ok(DaemonCommand::Status { json })
+        }
+        other => Err(format!(
+            "Unknown 'daemon' subcommand '{other}' (expected: start, stop, or status)"
         )),
     }
 }
@@ -248,15 +297,16 @@ where
     }
 
     let Some(group) = positionals.first().map(String::as_str) else {
-        return Err("Missing command (expected: preset or uri)".to_string());
+        return Err("Missing command (expected: preset, daemon, or uri)".to_string());
     };
 
     let command = match group {
         "preset" => Command::Preset(parse_preset_command(&positionals[1..], json)?),
+        "daemon" => Command::Daemon(parse_daemon_command(&positionals[1..], json)?),
         "uri" => Command::Uri(parse_uri_command(&positionals[1..], json)?),
         other => {
             return Err(format!(
-                "Unknown command '{other}' (expected: preset or uri)"
+                "Unknown command '{other}' (expected: preset, daemon, or uri)"
             ));
         }
     };
@@ -463,10 +513,53 @@ mod tests {
     }
 
     #[test]
+    fn parses_daemon_subcommands() {
+        assert_eq!(
+            parse(&["daemon", "start"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Daemon(DaemonCommand::Start),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["daemon", "stop"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Daemon(DaemonCommand::Stop),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["daemon", "status"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Daemon(DaemonCommand::Status { json: false }),
+                pipe_name: DEFAULT_PIPE_NAME.to_string(),
+                no_autostart: false,
+            }))
+        );
+        assert_eq!(
+            parse(&["daemon", "status", "--json", "--pipe", r"\\.\pipe\custom"]),
+            Ok(CliOutcome::Run(CliConfig {
+                command: Command::Daemon(DaemonCommand::Status { json: true }),
+                pipe_name: r"\\.\pipe\custom".to_string(),
+                no_autostart: false,
+            }))
+        );
+    }
+
+    #[test]
     fn rejects_invalid_arguments() {
         let invalid_cases: &[&[&str]] = &[
             &[],
             &["preset"],
+            &["daemon"],
+            &["daemon", "bogus"],
+            &["daemon", "start", "--json"],
+            &["daemon", "start", "extra"],
+            &["daemon", "stop", "--json"],
+            &["daemon", "stop", "extra"],
+            &["daemon", "status", "extra"],
             &["uri"],
             &["uri", "bogus"],
             &["uri", "register", "--json"],
