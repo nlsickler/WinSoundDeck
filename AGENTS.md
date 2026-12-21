@@ -25,3 +25,12 @@ Use **Red → Green → Refactor** as the default workflow for all new features,
 - **Running Processes on Windows:** If `WinSoundDeck.exe` or `winsounddeck-daemon.exe` (or legacy `audio-ui.exe` / `audio-daemon.exe`) is running and locks `target\debug\*.exe` during a build, stop them cleanly before rebuilding.
 - **Verification Gate:** Never report a task complete until `.\scripts\lint.ps1`, `cargo build --workspace --offline`, and `cargo test --workspace --offline` pass after the final edit.
 - **Commit Changes:** Commit completed, verified work with clear conventional commit messages (e.g., `feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`).
+
+## 3. Feature Workflow Skills
+
+Reusable workspace skills live under `.agents/skills/`:
+
+- **[`design-feature`](.agents/skills/design-feature/SKILL.md):** Drafts and refines sequential feature design specs (`doc/NN_<slug>_design.md`), updates [doc/20_feature_designs.md](doc/20_feature_designs.md), and organizes `Approved` phases + MoSCoW `Backlog`.
+- **[`delegate-implementation`](.agents/skills/delegate-implementation/SKILL.md):** Orchestrates large, approved multi-phase implementations with **Gemini Helium (High)** sub-agents (user = architect/PO, main agent = orchestrator/reviewer/git manager). Only use for large tasks with explicit user permission.
+- **[`create-system-test`](.agents/skills/create-system-test/SKILL.md):** Generates an interactive Python system test script under `scripts/system_tests/` tailored to a feature design doc, following [scripts/system_tests/21_system_test_cli.py](scripts/system_tests/21_system_test_cli.py).
+- **[`archive-feature`](.agents/skills/archive-feature/SKILL.md):** Audits a shipped feature design doc against the implementation, removes its `Implementation` section (marking it `Implemented (Archived)` in place), and previews/creates GitHub Issues for `Backlog` items (`enhancement` + MoSCoW label + `Feature` type).

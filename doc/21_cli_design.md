@@ -1,8 +1,9 @@
 # Feature Design: CLI & URI Preset Control
 
-**Status:** Implemented (Phases 1–4 Complete)  
+**Status:** Implemented (Archived)  
 **Date:** 2026-12-21  
-**Related:** [10_architecture.md](10_architecture.md), [04_design_decisions.md](04_design_decisions.md)
+**Shipped:** `v2.0.0` (commits `5685764`, `850cc41`, `a5a505f`, `8d4e40f`, `278e1db`)  
+**Related:** [10_architecture.md](10_architecture.md), [04_design_decisions.md](04_design_decisions.md), [02_development_guidelines.md](02_development_guidelines.md)
 
 ---
 
@@ -10,17 +11,14 @@
 
 `winsounddeck-daemon.exe` is the core application owning audio state, WASAPI routing, `PresetEngine`, and loopbacks. Both `WinSoundDeck.exe` (GUI/tray) and `winsounddeck-cli.exe` (CLI) act as **independent, parallel peer clients** of the daemon over its Named Pipe (`\\.\pipe\winsounddeck-daemon`).
 
-For the MVP CLI/URI surface, external control deck software (e.g., Elgato Stream Deck, PhoneBox, Bitfocus Companion, AutoHotkey, PowerShell scripts) can activate WinSoundDeck presets and manage the daemon lifecycle directly—bypassing the GUI entirely when desired—while full Named Pipe feature parity in the CLI is tracked in the backlog (`Should Have`).
+For the `v2.0.0` CLI/URI surface, external control deck software (e.g., Elgato Stream Deck, PhoneBox, Bitfocus Companion, AutoHotkey, PowerShell scripts) can activate WinSoundDeck presets and manage the daemon lifecycle directly—bypassing the GUI entirely when desired.
 
-### In Scope (Phases 1–4 MVP)
+### Delivered Scope (`v2.0.0`)
 - Activating a preset (`apply`), clearing the active preset (`clear`), and listing/querying presets (`list`, `status`)
 - Starting, stopping, and checking `winsounddeck-daemon.exe` directly from the CLI (`daemon start`, `daemon stop`, `daemon status [--json]`) without requiring `WinSoundDeck.exe` to run
-- Graceful GUI offline state (warning banner + **Start Daemon** button) if the daemon is stopped out from under `WinSoundDeck.exe`
-- Invoking preset actions via a **separate CLI executable** (`winsounddeck-cli.exe`) and a **`winsounddeck://` custom URI scheme** (via thin `winsounddeck-uri.exe` delegate)
-
-### Deferred Beyond MVP (Backlog)
-- Full Named Pipe protocol parity in `winsounddeck-cli.exe` (`Should Have` — per-app routing, loopbacks, endpoint volume/mute/defaults, visibility, pinning)
-- Local HTTP/WebSocket server for two-way live button state push (`Could Have`)
+- Graceful GUI offline state (`#daemon-offline-banner` warning + **Start Daemon** button) if the daemon is stopped out from under `WinSoundDeck.exe`
+- Invoking preset actions via a **separate CLI executable** (`winsounddeck-cli.exe`) and a **`winsounddeck://` custom URI scheme** (via the thin GUI-subsystem delegate `winsounddeck-uri.exe`)
+- Executable naming cleanup (`WinSoundDeck.exe`, `winsounddeck-daemon.exe`, `winsounddeck-cli.exe`, `winsounddeck-uri.exe`) and automatic tray preset checkmark synchronization
 
 ---
 
@@ -31,34 +29,29 @@ Both the CLI and URI layers are thin, stateless frontends over the existing `aud
 ```mermaid
 flowchart LR
     Deck["Control Deck / Shell<br/>(PhoneBox, Stream Deck, AHK, Terminal)"]
-    URI["Windows URI Handler<br/>HKCU\...\winsounddeck<br/>(winsounddeck://preset/apply/speakers)"]
-    CLI["winsounddeck-cli.exe<br/>(Parallel CLI Client)"]
+    URI["Windows URI Handler<br/>HKCU\Software\Classes\winsounddeck<br/>(winsounddeck://preset/apply/speakers)"]
+    Shim["winsounddeck-uri.exe<br/>(GUI subsystem delegate, CREATE_NO_WINDOW)"]
+    CLI["winsounddeck-cli.exe<br/>(Console subsystem, Parallel CLI Client)"]
     Daemon["winsounddeck-daemon.exe<br/>Core Service (\\.\pipe\winsounddeck-daemon)"]
     UI["WinSoundDeck.exe (audio-ui)<br/>Parallel GUI / Tray Client"]
 
     Deck -->|"Open URL"| URI
-    URI -->|"ShellExecute --uri ..."| CLI
+    URI -->|"ShellExecute"| Shim
+    Shim -->|"--uri ..."| CLI
     Deck -->|"Run command"| CLI
     CLI -->|"IpcRequest JSON line"| Daemon
-    CLI -.->|"daemon start / stop / status + auto-start"| Daemon
-    UI <-->|"Polls status/presets (2s) + tray sync<br/>(Offline warning + Start button if stopped)"| Daemon
+    CLI -.->|"daemon start / stop / status + headless auto-start"| Daemon
+    UI <-->|"Polls status/presets (2s) + TrayPresetCache<br/>(Offline warning + Start Daemon button if stopped)"| Daemon
 ```
 
-### Why a Separate CLI Executable?
-`audio-ui` uses `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` so the GUI/tray app never opens a console window. On Windows, a `windows`-subsystem binary does not attach to a parent terminal's `stdout`/`stderr` cleanly when run from PowerShell or CMD.
-
-Shipping a dedicated console-subsystem binary (e.g., `winsounddeck-cli.exe` in a new `crates/audio-cli` crate) solves this cleanly:
-- Proper `stdout` / `stderr` / exit codes for scripts and `list --json`
-- No interference with `Local\WinSoundDeckUI` single-instance mutex
-- Reuses `audio-core::ipc::{send_ipc_request, IpcRequest, IpcResponse, DEFAULT_PIPE_NAME}` directly
-
-*(Note: When invoked via the Windows URI handler, we should verify whether `ShellExecute` briefly flashes a console window for a console-subsystem binary; if so, the URI registry command can invoke `WinSoundDeck.exe --uri "%1"` silently or spawn `winsounddeck-cli.exe` with `CREATE_NO_WINDOW`.)*
+### Why Separate `winsounddeck-cli.exe` and `winsounddeck-uri.exe`?
+- `WinSoundDeck.exe` uses `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` so the GUI/tray app never opens a console window.
+- `winsounddeck-cli.exe` (`crates/audio-cli`) stays a standard **console-subsystem** binary so PowerShell and CMD wait for completion, print `stdout`/`stderr` cleanly, and populate `$LASTEXITCODE` / `%ERRORLEVEL%` reliably—with zero interference with the GUI's `Local\WinSoundDeckUI` single-instance mutex.
+- `winsounddeck-uri.exe` (`crates/audio-cli/src/bin/winsounddeck-uri.rs`) uses `#![windows_subsystem = "windows"]` strictly as a thin delegate: it spawns sibling `winsounddeck-cli.exe --uri <uri>` with `CREATE_NO_WINDOW`, captures `stderr` via `Command::output()`, logs any non-zero failure reason to `winsounddeck.log`, and propagates the child's exit code with **zero console window flash**.
 
 ---
 
 ## 3. CLI Surface (`winsounddeck-cli.exe`)
-
-### Proposed Commands
 
 ```text
 winsounddeck-cli preset list [--json]
@@ -74,113 +67,99 @@ winsounddeck-cli uri status [--json]
 winsounddeck-cli --uri <winsounddeck://...>
 ```
 
-- **Idempotency (`preset apply`, `daemon start`, `daemon stop`, `uri register|unregister`):**
-  - Activating a preset that is already active re-applies/reloads the preset's settings and leaves that preset active (exit `0`).
-  - `daemon start` exits `0` immediately if the daemon is already running; `daemon stop` exits `0` immediately if the daemon is already stopped (and never triggers auto-start).
+**Global Options:**
+- `--no-autostart` — Do not auto-start `winsounddeck-daemon.exe` when unreachable (returns exit `3`)
+- `--pipe <pipe_name>` — Override the daemon named pipe path (`\\.\pipe\winsounddeck-daemon`)
+- `-h, --help` / `-V, --version` — Print usage or version and exit `0`
+
+**Idempotency (`doc/02_development_guidelines.md`):**
+- `preset apply`: Activating an already-active preset re-applies/reloads its settings, preserves `pre_preset_snapshot`, and leaves that preset active (exit `0`).
+- `daemon start`: Exits `0` immediately if the daemon is already running.
+- `daemon stop`: Sends `IpcRequest::Shutdown`, polls until pipe teardown (up to 1 s), and exits `0` immediately if already stopped (never triggers auto-start).
+- `uri register` / `uri unregister`: Safe and idempotent when already registered or already absent.
 
 ### Exit Codes
-- `0` — Success (`IpcResponse::Ok`, `IpcResponse::Presets`, etc.)
-- `1` — Operational error (preset not found, ambiguous name, daemon error)
+- `0` — Success (`IpcResponse::Ok`, `IpcResponse::Presets`, `--help`, `--version`, idempotent `daemon start`/`stop`, `daemon status`, `uri` commands)
+- `1` — Operational error (preset not found, ambiguous name, daemon error, registry failure)
 - `2` — Invalid CLI arguments or malformed URI
-- `3` — Daemon unreachable (if `--no-autostart` is passed or startup fails)
+- `3` — Daemon unreachable (when `--no-autostart` is set or auto-start fails/times out)
 
 ---
 
 ## 4. Custom URI Scheme (`winsounddeck://`)
 
 ### URI Grammar
-- `winsounddeck://preset/apply/<target>`
-- `winsounddeck://preset/clear`
+- `winsounddeck://preset/apply/<target>` (optional trailing `/` allowed)
+- `winsounddeck://preset/clear` (optional trailing `/` allowed)
 
-### Escaping / Unescaping
-- The URI parser **must percent-decode** `<target>` (e.g., `winsounddeck://preset/apply/My%20Speakers` → `"My Speakers"`), and normalize/trim whitespace.
-- **How well do existing slugs solve this?**
-  - In `crates/audio-daemon/src/handlers/presets.rs`, `unique_preset_id()` generates preset IDs by keeping only ASCII alphanumeric characters (lowercased) and collapsing other characters into `-`.
-  - **Emoji-differentiated names (e.g., `"🔈 Audio"` vs `"🎧 Audio"`, or emoji-only `"🔈"` vs `"🎧"`):**
-    - Emojis are stripped during slug generation, so `"🔈 Audio"` becomes `"audio"` and `"🎧 Audio"` collides and gets a numeric suffix: `"audio-2"` (emoji-only names fall back to `"preset"` and `"preset-2"`).
-    - Because `preset.id` is strictly `[a-z0-9-]+`, **IDs require zero URL-escaping** and are always unique—even when two presets only differ by an emoji.
-    - Meanwhile, `preset.name` preserves the full UTF-8 emojis. Percent-decoding UTF-8 bytes in the URI layer ensures emoji names (e.g. `%F0%9F%94%88` / `%F0%9F%8E%A7`) also work if passed by name, though using the ASCII slug (`audio` / `audio-2`) is cleaner in control deck URLs.
-  - **Edge case:** `rename_preset()` updates `preset.name` *without* mutating `preset.id`. A user who creates `"Preset 1"` (id: `preset-1`) and renames it to `"Speakers"` will naturally expect `winsounddeck://preset/apply/Speakers` (or `speakers`) to work.
+Scheme and action segments are matched case-insensitively. Query strings (`?`), fragments (`#`), empty targets, and extra path segments are rejected with exit code `2`.
 
-### Resolution Order (in `audio-daemon`)
-When `ApplyPreset` (or a new `ApplyPresetByTarget` / updated `ApplyPreset { id }`) resolves a target string:
-1. **Exact `preset.id` match** (fast path, backwards-compatible with existing UI/tray calls)
-2. **Case-insensitive exact `preset.name` match** (after trimming)
-   - If multiple presets share the exact same name, return an explicit error asking the user to use the unique `id`.
+### Escaping / Unescaping & Emoji Presets
+- `percent_decode` (`crates/audio-cli/src/uri.rs`) strictly decodes `%XX` hex pairs and validates UTF-8, handling ASCII slugs, spaces (`My%20Speakers`), percent-encoded UTF-8 emojis (`%F0%9F%94%88%20Desk` → `"🔈 Desk"`, `%F0%9F%8E%A7%20Desk` → `"🎧 Desk"`), and raw UTF-8 emojis.
+- `unique_preset_id()` (`crates/audio-daemon/src/handlers/presets.rs`) keeps only ASCII alphanumeric characters (lowercased) collapsed with `-`, so emoji-differentiated presets still receive distinct URL-safe slugs (e.g., `only` and `only-2` for `"Only"` vs `"🔊 Only"`).
+- `rename_preset()` updates `preset.name` without mutating `preset.id`, so target resolution handles both.
 
-### Registry Registration
-Register per-user under `HKCU\Software\Classes\winsounddeck` (no UAC/admin required):
-- `URL Protocol` = `""`
-- `shell\open\command` = `"<path-to-exe>" --uri "%1"`
-- Can be registered by the installer and/or a **"Register URI Handler"** action in WinSoundDeck settings (helpful for portable builds).
+### Resolution Order (`audio-daemon`)
+`resolve_preset()` (`crates/audio-daemon/src/handlers/presets.rs`):
+1. Trim input (reject empty strings).
+2. **Exact `preset.id` match** (fast path, backwards-compatible with UI/tray calls).
+3. **Unicode case-insensitive exact `preset.name` match** (`.to_lowercase()`).
+   - If multiple presets share the same name, return an explicit error listing conflicting IDs.
+4. Store the canonical `preset.id` (not the raw input name) in `active_preset_id`.
+
+### Registry Registration (`HKCU\Software\Classes\winsounddeck`)
+Managed per-user (no UAC/admin required) via `winreg` (`crates/audio-cli/src/registry.rs`):
+- `""` = `"URL:WinSoundDeck Protocol"`
+- `"URL Protocol"` = `""`
+- `shell\open\command` `""` = `"<dir>\winsounddeck-uri.exe" "%1"` (falls back to `"<cli_exe>" --uri "%1"` if the shim is absent)
+- NSIS installer hooks (`crates/audio-ui/nsis-hooks.nsh`): `NSIS_HOOK_POSTINSTALL` runs `"$INSTDIR\winsounddeck-cli.exe" uri register`; `NSIS_HOOK_PREUNINSTALL` removes `HKCU\Software\Classes\winsounddeck`.
 
 ---
 
 ## 5. Process Lifecycle & Peer Client Resilience
 
-### Severing the GUI Dependency (Daemon as Core Service)
-Because `winsounddeck-daemon.exe` is the core application and `WinSoundDeck.exe` / `winsounddeck-cli.exe` are parallel clients:
-- **Headless daemon auto-start & explicit lifecycle commands (Phase 4):**
-  - When `\\.\pipe\winsounddeck-daemon` is unreachable (and `--no-autostart` is not set), `winsounddeck-cli.exe` spawns **`winsounddeck-daemon.exe`** directly with `CREATE_NO_WINDOW` (falling back to `WinSoundDeck-portable.exe --daemon` only in single-file portable distributions), bypassing `WinSoundDeck.exe` entirely.
-  - `winsounddeck-cli daemon start` explicitly ensures `winsounddeck-daemon.exe` is running (idempotent exit `0` if already active).
-  - `winsounddeck-cli daemon stop` sends `IpcRequest::Shutdown` and waits briefly for pipe teardown (idempotent exit `0` if already stopped; never auto-starts).
-  - `winsounddeck-cli daemon status [--json]` pings the pipe without auto-starting and reports running/stopped state (exit `0`).
-- **GUI resilience & clean Tray Quit (Phase 4):**
-  - If a user stops the daemon via `winsounddeck-cli daemon stop` (or if the daemon exits) while `WinSoundDeck.exe` is open, the GUI must **not** auto-restart it behind the user's back or spam logs. Instead, `WinSoundDeck.exe` transitions into an explicit **Daemon Stopped** UI state with a prominent warning banner and a **Start Daemon** button so the user can restart `winsounddeck-daemon.exe` on demand.
-  - Clicking **Quit** in the `WinSoundDeck.exe` system tray continues to shut down `winsounddeck-daemon.exe` as well so desktop users never have an unexpected background process left behind after quitting the app.
+### Headless Daemon Auto-Start (`crates/audio-cli/src/autostart.rs`)
+- Launch resolution order (appending `--pipe <pipe_name>` when non-default):
+  1. `WINSOUNDDECK_DAEMON_EXE` environment variable override (used for isolated testing)
+  2. Sibling `winsounddeck-daemon.exe` beside `winsounddeck-cli.exe`
+  3. Sibling `WinSoundDeck-portable.exe` with `--daemon`
+- Spawns with `CREATE_NO_WINDOW` and `Stdio::null()`, wrapped in `audio_core::ipc::with_non_inheritable_stdio()` so redirected parent stdio handles are never inherited by the detached daemon (preventing caller `Command::output()` / PowerShell hangs).
+- Polls `IpcRequest::Ping` every `100 ms` up to `5 s` until `IpcResponse::Pong`, then retries the original command.
 
-### Suppressing Console Flash on `winsounddeck://` Invocation
-To keep URI handling inside `winsounddeck-cli.exe` (separation of concerns) without flashing a console window when Windows launches it via `ShellExecute`, we use the **dedicated GUI-subsystem shim (`winsounddeck-uri.exe`)** approach:
-- `winsounddeck-cli.exe` remains a standard `console` subsystem binary so interactive PowerShell / CMD calls wait for completion, print `stdout`/`stderr` cleanly, and populate `$LASTEXITCODE` without `WINDOWS_GUI` prompt quirks.
-- `winsounddeck-uri.exe` (built with `#![windows_subsystem = "windows"]`) is registered under `HKCU\Software\Classes\winsounddeck\shell\open\command` and spawns sibling `winsounddeck-cli.exe --uri "%1"` with `CREATE_NO_WINDOW` (`0x0800_0000`), waits for exit, logs non-zero failures to `winsounddeck.log`, and propagates the child's exit code with zero console flash.
-- `winsounddeck-cli uri register`, `uri unregister`, and `uri status [--json]` manage the per-user HKCU registration directly without requiring the daemon pipe.
+### GUI Resilience, Tray Sync, & `--minimized`
+- **Offline banner & recovery:** When `winsounddeck-daemon.exe` stops while `WinSoundDeck.exe` is running, `app.js` displays `#daemon-offline-banner` with a **Start Daemon** button (`start_daemon` Tauri command → `ensure_daemon_running()` + tray refresh) and pauses the 75 ms `pollPeaks()` loop.
+- **Log deduplication:** `DAEMON_OFFLINE_LOGGED` in `crates/audio-ui/src/daemon_ipc.rs` logs a single `WARN` on online→offline poll transitions, suppresses repeated polling failures, logs `INFO` on reconnection, and keeps `ERROR` logging for user-initiated actions.
+- **Tray sync:** `TrayPresetCache` (`crates/audio-ui/src/tray.rs`) polls `ListPresets` every `2 s` and rebuilds the tray menu only when the active preset or preset list actually changes (clearing stale presets while the daemon is offline).
+- **Tray `Quit`:** Continues shutting down `winsounddeck-daemon.exe` via `IpcRequest::Shutdown` for clean desktop teardown.
+- **`--minimized` startup:** `tauri.conf.json` sets `"visible": false`; `WinSoundDeck.exe --minimized` skips `show_main_window()` and launches directly into the system tray.
 
 ---
 
-## 6. Executable Naming Cleanup
+## 6. Executable Naming
 
-For professionalism and clarity across Task Manager, CLI usage, and Windows settings:
-- `audio-ui.exe` → `WinSoundDeck.exe`
-- `audio-daemon.exe` → `winsounddeck-daemon.exe` (or keep internal; update `daemon_launch_command` in `daemon_ipc.rs`)
-- New CLI crate binary → `winsounddeck-cli.exe` (or `winsounddeck.exe` if `WinSoundDeck.exe` is the GUI—note avoiding two binaries differing only by case)
+- `WinSoundDeck.exe` — Tauri desktop GUI & system tray client (crate `audio-ui`)
+- `winsounddeck-daemon.exe` — Headless Core Audio daemon (crate `audio-daemon`, also embedded in `--features portable`)
+- `winsounddeck-cli.exe` — Console-subsystem CLI client (crate `audio-cli`)
+- `winsounddeck-uri.exe` — GUI-subsystem URI launcher shim (crate `audio-cli`)
+
+Internal session filtering in `crates/audio-daemon/src/status.rs` (`is_internal_exe`) covers all four new names plus legacy `audio-ui.exe` and `audio-daemon.exe`. `NSIS_HOOK_PREINSTALL` terminates both new and legacy processes for clean upgrades from `v1.x`.
 
 ---
 
 ## 7. Resolved Design Decisions
 
-1. **Executable names:** `WinSoundDeck.exe` (GUI) + `winsounddeck-cli.exe` (CLI) + `winsounddeck-uri.exe` (GUI-subsystem URI launcher shim).
-2. **URI routing:** Keep `winsounddeck-uri.exe` as a very thin GUI-subsystem delegate (`CREATE_NO_WINDOW` -> `winsounddeck-cli.exe --uri "%1"`) without adding any URI coupling to `WinSoundDeck.exe`.
-3. **Daemon vs. Client lifecycle (updated in Phase 4):** Treat `winsounddeck-daemon.exe` as the standalone core service and `WinSoundDeck.exe` / `winsounddeck-cli.exe` as independent peer clients—allowing the CLI (`daemon start|stop|status` + preset auto-start) to manage and use the daemon headless without launching `WinSoundDeck.exe`, while Tray **Quit** in the GUI still shuts down the daemon for clean desktop cleanup.
+1. **Executable names:** `WinSoundDeck.exe` (GUI), `winsounddeck-daemon.exe` (daemon), `winsounddeck-cli.exe` (CLI), and `winsounddeck-uri.exe` (GUI-subsystem URI launcher shim).
+2. **URI routing:** Keep `winsounddeck-uri.exe` as a thin delegate (`CREATE_NO_WINDOW` → `winsounddeck-cli.exe --uri "%1"`) with zero URI coupling in `WinSoundDeck.exe`.
+3. **Daemon vs. Client lifecycle:** Treat `winsounddeck-daemon.exe` as the standalone core service and `WinSoundDeck.exe` / `winsounddeck-cli.exe` as parallel peer clients. The CLI manages and auto-starts the daemon headlessly; Tray **Quit** in the GUI continues shutting down the daemon cleanly.
 
 ---
 
-## 8. Implementation
+## 8. Deferred Enhancements & Verification
 
-*(Tasks below are organized into **Approved**—grouped into commit-checkpoint phases—and **Backlog**, prioritized using the MoSCoW labels from [03_backlog.md](03_backlog.md). Only user-approved items belong in **Approved**; **Backlog** may be updated freely.)*
-
-### Approved
-
-#### Phase 1 — Cleanup & Foundation *(Independent Commit Checkpoint)*
-- [x] **Executable naming cleanup:** Rename `audio-ui.exe` → `WinSoundDeck.exe` and `audio-daemon.exe` → `winsounddeck-daemon.exe`, and align `daemon_launch_command`, build/release scripts, and documentation.
-- [x] **Tray sync (`crates/audio-ui/src/tray.rs`):** Refresh the tray menu checkmark (`✓`) whenever `active_preset_id` changes externally (via CLI/URI or main WebView), not just on tray-menu clicks.
-- [x] **Preset resolution by `id` or `name` (`audio-daemon`):** Update `ApplyPreset` (in `crates/audio-daemon/src/handlers/presets.rs`) to match exact `preset.id` first, then case-insensitive exact `preset.name` (returning an explicit error on ambiguous names).
-
-#### Phase 2 — Core CLI *(Must Have — Commit Checkpoint)*
-- [x] **Separate CLI executable (`crates/audio-cli` / `winsounddeck-cli.exe`):** Implement `preset list [--json]`, `preset apply <id-or-name>`, `preset clear`, `preset status [--json]`, and `--no-autostart` over `audio-core::ipc` (`\\.\pipe\winsounddeck-daemon`).
-- [x] **Tests & shell verification:** Add full unit and integration tests for CLI parsing, IPC round-trips, and preset resolution, and verify end-to-end with shell commands against a running daemon.
-
-#### Phase 3 — Custom URI Scheme & Auto-Start UX *(Should Have — Commit Checkpoint)*
-- [x] **Auto-start UI minimized on CLI/URI call:** Add `--minimized` support to `WinSoundDeck.exe` (start hidden in system tray); when the daemon pipe is unreachable, `winsounddeck-cli.exe` spawns `WinSoundDeck.exe --minimized` and polls `Ping` before sending the preset command.
-- [x] **Custom URI scheme (`winsounddeck://`):** Add `--uri <winsounddeck://...>` and `uri register|unregister|status [--json]` to `winsounddeck-cli.exe` with UTF-8 percent-decoding for `winsounddeck://preset/apply/<target>` and `winsounddeck://preset/clear`, suppress console flash via GUI-subsystem `winsounddeck-uri.exe` spawning `winsounddeck-cli.exe --uri` with `CREATE_NO_WINDOW`, and register `HKCU\Software\Classes\winsounddeck`.
-
-#### Phase 4 — Decoupled Daemon Lifecycle & Peer Client UX *(Approved — Commit Checkpoint)*
-- [x] **Direct daemon auto-start in CLI:** Sever `winsounddeck-cli.exe`'s auto-start dependency on `WinSoundDeck.exe`—spawn `winsounddeck-daemon.exe` headless (`CREATE_NO_WINDOW`, with `WinSoundDeck-portable.exe --daemon` fallback for portable builds) and poll `Ping` until ready. *(Keep `winsounddeck-uri.exe` as a thin URI delegate with zero GUI URI changes, and keep Tray **Quit** stopping the daemon.)*
-- [x] **CLI daemon lifecycle commands (`daemon start|stop|status [--json]`):** Add idempotent `winsounddeck-cli daemon start` (exit `0` if already running), `daemon stop` (sends `IpcRequest::Shutdown`, exit `0` if already stopped, never auto-starts), and `daemon status [--json]` (probes `Ping` without auto-starting) with unit and isolated named-pipe integration tests.
-- [x] **GUI daemon-offline warning & Start button (`crates/audio-ui`):** When `winsounddeck-daemon.exe` is unreachable/stopped while `WinSoundDeck.exe` is running, show a prominent warning banner with a **Start Daemon** button (invoking a `start_daemon` Tauri command -> `ensure_daemon_running()` + immediate UI/tray refresh) and suppress repetitive offline peak-polling / error log spam.
-
-### Backlog
-- [ ] **`Should Have` — Full Named Pipe compatibility in CLI:** Expand `winsounddeck-cli.exe` beyond presets to cover the full `IpcRequest` protocol surface (endpoint volume/mute/defaults, per-app routing, secondary loopbacks, app pinning, endpoint visibility, and full status JSON) so the CLI is a feature-complete parallel client to the GUI.
-- [ ] **`Could Have` — Configurable Tray `Quit` daemon behavior in Advanced Settings:** Add an Advanced Settings option in `WinSoundDeck.exe` allowing users to leave `winsounddeck-daemon.exe` running when quitting the GUI, displaying an explicit warning that explains how to stop the background daemon (`winsounddeck-cli daemon stop` or Task Manager).
-- [ ] **`Could Have` — In-app URI registration button / status:** Surface URI handler registration status and a one-click "Register `winsounddeck://` handler" button in WinSoundDeck settings (especially for portable builds).
-- [ ] **`Could Have` — Localhost HTTP + WebSocket API:** Optional loopback-only REST/WS server in `audio-daemon` if two-way live button state sync is needed for Stream Deck plugins or Bitfocus Companion.
-
+- **System test:** [scripts/system_tests/21_system_test_cli.py](../scripts/system_tests/21_system_test_cli.py) (`22/22` passed on `v2.0.0`).
+- **Closed tracking issues:** [#9](https://github.com/nlsickler/WinSoundDeck/issues/9) (`--minimized`), [#11](https://github.com/nlsickler/WinSoundDeck/issues/11) (CLI / Stream Deck triggering).
+- **Deferred backlog (tracked in [GitHub Issues](https://github.com/nlsickler/WinSoundDeck/issues)):**
+  - [#22](https://github.com/nlsickler/WinSoundDeck/issues/22) (`Should Have`) — Full Named Pipe compatibility in CLI
+  - [#23](https://github.com/nlsickler/WinSoundDeck/issues/23) (`Could Have`) — Configurable Tray `Quit` daemon behavior in Advanced Settings
+  - [#24](https://github.com/nlsickler/WinSoundDeck/issues/24) (`Could Have`) — In-app URI registration status and button
+  - [#25](https://github.com/nlsickler/WinSoundDeck/issues/25) (`Could Have`) — Localhost HTTP + WebSocket API for two-way state sync
