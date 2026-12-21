@@ -43,6 +43,11 @@ WinSoundDeck was inspired by a combination of **EarTrumpet**, **SteelSeries Sona
 - **System (`Sys`) Tab:** Adjust device volume/mute, live peak meters, and Windows **Default** / **Comms** roles for outputs and microphones. Right-click any device to **Hide** it.
 - **I/O Visibility (`I/O Vis.`):** Hide unused HDMI monitors or virtual outputs from your mixer, view offline device history, jump to Windows Bluetooth settings, or clean up stale offline entries.
 
+### 🤖 CLI & Control Deck Automation (`winsounddeck-cli` & `winsounddeck://`)
+- **Built for Stream Decks & Scripts:** Trigger presets, query status (`--json`), or start/stop the headless audio daemon from **Elgato Stream Deck**, **PhoneBox**, **Bitfocus Companion**, **AutoHotkey**, or PowerShell—no GUI window required.
+- **Zero-Flash Custom URIs:** Open `winsounddeck://preset/apply/<slug>` or `winsounddeck://preset/clear` from any URL action with full UTF-8/emoji decoding and **no terminal flash** (routed via `winsounddeck-uri.exe`).
+- **Idempotent & Emoji-Safe:** Presets accept exact URL-safe ID slugs or case-insensitive display names, and re-applying an active preset reloads it cleanly. See the [CLI & Automation section in the User Manual](doc/99_User_Manual.md#9-cli--automation).
+
 ---
 
 ## Getting Started
@@ -51,7 +56,8 @@ WinSoundDeck was inspired by a combination of **EarTrumpet**, **SteelSeries Sona
 Grab the latest build from **GitHub Releases**:
 
 - **Portable (`WinSoundDeck-portable.exe`):** Single self-contained executable—run it from anywhere with no installation required.
-- **Installer (`WinSoundDeck_*_x64-setup.exe`):** Standard Windows installer with Start Menu shortcut and clean upgrade/uninstall hooks.
+- **Installer (`WinSoundDeck_*_x64-setup.exe`):** Standard Windows installer with Start Menu shortcut, automatic `winsounddeck://` handler registration, and clean upgrade/uninstall hooks (bundles `winsounddeck-cli.exe` and `winsounddeck-uri.exe`).
+- **Standalone CLI (`winsounddeck-cli.exe`):** Lightweight command-line client for automation and control decks.
 
 Once running, WinSoundDeck lives in your **System Tray** and remembers its window position across multi-monitor setups.
 

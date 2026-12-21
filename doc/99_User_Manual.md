@@ -9,12 +9,15 @@ Welcome to **WinSoundDeck**, a lightweight Windows 10 & 11 audio router, per-app
 WinSoundDeck is available in two formats from **GitHub Releases**:
 
 - **Portable (`WinSoundDeck-portable.exe`):** A single self-contained executable you can run from any folder without installing.
-- **Windows Installer (`WinSoundDeck_*_x64-setup.exe`):** Standard installer with Start Menu integration and clean upgrade/uninstall support.
+- **Windows Installer (`WinSoundDeck_*_x64-setup.exe`):** Standard installer with Start Menu integration, automatic `winsounddeck://` URI handler registration, and clean upgrade/uninstall support (bundles `WinSoundDeck.exe`, `winsounddeck-daemon.exe`, `winsounddeck-cli.exe`, and `winsounddeck-uri.exe`).
+- **Standalone CLI (`winsounddeck-cli.exe`):** Lightweight command-line client for scripting and control deck automation (see [Section 9: CLI & Automation](#9-cli--automation)).
 
-### System Tray Behavior
+### System Tray & Startup Behavior
 - Closing the window (`✕`) minimizes WinSoundDeck to the **System Tray** so your audio routing and hot-plug presets keep running in the background.
+- Launch `WinSoundDeck.exe --minimized` to start directly in the System Tray with no main window shown.
 - **Left-click** the tray icon to reopen the window.
-- **Right-click** the tray icon to **Open WinSoundDeck**, switch **Presets** directly, or **Quit** (which cleanly shuts down the background audio service).
+- **Right-click** the tray icon to **Open WinSoundDeck**, switch **Presets** directly (the `✓` checkmark automatically stays synced with changes made from the main window, CLI, or `winsounddeck://` URIs), or **Quit** (which cleanly shuts down `winsounddeck-daemon.exe`).
+- If `winsounddeck-daemon.exe` is stopped while `WinSoundDeck.exe` is open (for example, via `winsounddeck-cli daemon stop`), an **Audio daemon is stopped** warning banner appears with a **Start Daemon** button to restart it on demand.
 
 ---
 
@@ -130,11 +133,61 @@ Click the **filter button** in the bottom-right corner to open contextual filter
 
 ---
 
-## 9. Configuration Files & Troubleshooting
+## 9. CLI & Automation
+
+WinSoundDeck includes a standalone CLI (`winsounddeck-cli.exe`) and a custom `winsounddeck://` URI handler so you can trigger presets and manage the background audio service from **Elgato Stream Deck**, **PhoneBox**, **Bitfocus Companion**, **AutoHotkey**, PowerShell, or batch scripts—without needing to keep the GUI window open.
+
+> **Architecture note:** `winsounddeck-daemon.exe` runs as an independent background service. When you run a preset command via the CLI or URI handler while WinSoundDeck is closed, `winsounddeck-cli.exe` automatically starts `winsounddeck-daemon.exe` headlessly (unless `--no-autostart` is passed).
+
+### CLI Commands (`winsounddeck-cli.exe`)
+
+| Command | Description |
+| :--- | :--- |
+| `winsounddeck-cli preset list [--json]` | List all configured presets and which one is active. |
+| `winsounddeck-cli preset apply <id-or-name>` | Apply a preset by exact ID slug or case-insensitive display name. |
+| `winsounddeck-cli preset clear` | Clear/deactivate the currently active preset. |
+| `winsounddeck-cli preset status [--json]` | Show the currently active preset. |
+| `winsounddeck-cli daemon start` | Start `winsounddeck-daemon.exe` headlessly if not already running. |
+| `winsounddeck-cli daemon stop` | Stop `winsounddeck-daemon.exe` cleanly (never auto-starts). |
+| `winsounddeck-cli daemon status [--json]` | Check whether the daemon is running (never auto-starts). |
+| `winsounddeck-cli uri register` | Register the per-user `HKCU\Software\Classes\winsounddeck` protocol handler. |
+| `winsounddeck-cli uri unregister` | Remove the per-user `winsounddeck://` protocol handler. |
+| `winsounddeck-cli uri status [--json]` | Show the current `winsounddeck://` handler registration status. |
+| `winsounddeck-cli --uri <winsounddeck://...>` | Execute a `winsounddeck://` preset URI directly. |
+
+**Global Options:**
+- `--no-autostart` — Return exit code `3` instead of starting `winsounddeck-daemon.exe` when unreachable.
+- `--pipe <pipe_name>` — Override the daemon named pipe path (default: `\\.\pipe\winsounddeck-daemon`).
+- `-h, --help` / `-V, --version` — Print usage or version information.
+
+**Exit Codes:** `0` = success, `1` = operational error (preset not found, ambiguous name, daemon/registry error), `2` = invalid arguments or malformed URI, `3` = daemon unreachable.
+
+**Idempotency:** All state-converging commands are safe to call repeatedly:
+- Applying an already-active preset reloads its settings and keeps it active (exit `0`).
+- `daemon start` exits `0` if already running; `daemon stop` exits `0` if already stopped.
+- `uri register` / `uri unregister` succeed cleanly when already in the target state.
+
+### Custom URI Scheme (`winsounddeck://`)
+
+Control decks with an **Open URL** action can trigger presets without knowing where WinSoundDeck is installed:
+
+- `winsounddeck://preset/apply/<id-or-url-encoded-name>` *(optional trailing `/` allowed)*
+- `winsounddeck://preset/clear` *(optional trailing `/` allowed)*
+
+**Tips:**
+- **Find your preset IDs:** Run `winsounddeck-cli preset list`. Preset IDs are URL-safe lowercase slugs (`[a-z0-9-]+`), so they never need URL-encoding—even when two presets only differ by an emoji (e.g., `Only` and `🔊 Only` get distinct slugs like `only` and `only-2`).
+- **Percent-encoded names also work:** Full UTF-8 percent-decoding is supported if you prefer passing display names (spaces or emojis) in the URL.
+- **Zero console flash:** When installed, Windows routes `winsounddeck://` links through `winsounddeck-uri.exe`, a lightweight launcher with no terminal window flash. Any URI errors are recorded in `%APPDATA%\winsounddeck\logs\winsounddeck.log`.
+- **Installer vs. Portable:** The NSIS installer registers `winsounddeck://` automatically and removes it on uninstall. If you use a portable build or move the folder, run `winsounddeck-cli.exe uri register` once (no admin/UAC required).
+
+---
+
+## 10. Configuration Files & Troubleshooting
 
 WinSoundDeck stores your configuration locally in `%APPDATA%\winsounddeck\`:
 - `presets.json` — Saved global presets.
 - `app_settings.json` — Pinned apps, device visibility allowlist, and known endpoint history.
 - `window_state.json` — Last window size and multi-monitor position.
+- `logs\winsounddeck.log` — Diagnostic log for the GUI, daemon, and `winsounddeck-uri.exe`.
 
 If you encounter a Windows audio or device-routing issue, you can run `troubleshoot.ps1` from the repository root to capture a diagnostic snapshot of your Windows WASAPI endpoints and PnP audio devices.

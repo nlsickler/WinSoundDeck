@@ -181,7 +181,7 @@ $hangs = Get-WinEvent -FilterHashtable @{
     ProviderName = 'Application Hang'
     StartTime    = $since
 } -ErrorAction SilentlyContinue |
-Where-Object { $_.Message -match 'WinSoundDeck|winsounddeck-daemon|winsounddeck-cli|audio-ui|audio-daemon' -or $_.Id -eq 1002 } |
+Where-Object { $_.Message -match 'WinSoundDeck|winsounddeck-daemon|winsounddeck-cli|winsounddeck-uri|audio-ui|audio-daemon' -or $_.Id -eq 1002 } |
 Select-Object -First 10 TimeCreated, Id, Message |
 Format-List | Out-String
 $null = $sb.AppendLine($(if ($hangs.Trim()) { $hangs.TrimEnd() } else { "(none)" }))
@@ -238,6 +238,51 @@ foreach ($lf in $logFiles) {
     $null = $sb.AppendLine('```')
     $null = $sb.AppendLine("")
 }
+
+# 6. Running Processes, Daemon Pipe & URI Handler Status
+$null = $sb.AppendLine("## 6. Processes, Daemon & URI Handler")
+$procNames = @("WinSoundDeck", "winsounddeck-daemon", "winsounddeck-cli", "winsounddeck-uri", "audio-ui", "audio-daemon")
+$runningProcs = Get-Process -Name $procNames -ErrorAction SilentlyContinue |
+Select-Object Name, Id, StartTime, Path |
+Format-Table -AutoSize | Out-String
+$null = $sb.AppendLine("### Running WinSoundDeck Processes")
+$null = $sb.AppendLine('```text')
+$null = $sb.AppendLine($(if ($runningProcs.Trim()) { $runningProcs.TrimEnd() } else { "(none)" }))
+$null = $sb.AppendLine('```')
+$null = $sb.AppendLine("")
+
+$uriRegPath = "Registry::HKEY_CURRENT_USER\Software\Classes\winsounddeck\shell\open\command"
+$null = $sb.AppendLine("### URI Handler (HKCU\Software\Classes\winsounddeck)")
+$null = $sb.AppendLine('```text')
+if (Test-Path $uriRegPath) {
+    $uriCmd = (Get-ItemProperty -Path $uriRegPath -Name "(default)" -ErrorAction SilentlyContinue)."(default)"
+    $null = $sb.AppendLine($(if ($uriCmd) { $uriCmd } else { "(key exists, default value empty)" }))
+}
+else {
+    $null = $sb.AppendLine("(not registered)")
+}
+$null = $sb.AppendLine('```')
+$null = $sb.AppendLine("")
+
+$cliCandidate = @(
+    (Join-Path $PSScriptRoot "target\debug\winsounddeck-cli.exe"),
+    (Join-Path $PSScriptRoot "winsounddeck-cli.exe"),
+    (Get-Command "winsounddeck-cli.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+$null = $sb.AppendLine("### CLI Read-Only Status Probes")
+$null = $sb.AppendLine('```text')
+if ($cliCandidate) {
+    $daemonOut = (& $cliCandidate daemon status --json 2>&1 | Out-String).TrimEnd()
+    $uriOut = (& $cliCandidate uri status --json 2>&1 | Out-String).TrimEnd()
+    $null = $sb.AppendLine("daemon status: $daemonOut")
+    $null = $sb.AppendLine("uri status: $uriOut")
+}
+else {
+    $null = $sb.AppendLine("(winsounddeck-cli.exe not found)")
+}
+$null = $sb.AppendLine('```')
+$null = $sb.AppendLine("")
 
 $reportText = $sb.ToString()
 if ($env:USERPROFILE) {
