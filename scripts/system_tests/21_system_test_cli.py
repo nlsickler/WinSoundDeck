@@ -8,7 +8,7 @@ Captures the initial active preset and restores it in a finally block
 so system state is minimally disturbed when the test finishes.
 
 Usage:
-    python scripts/21_system_test_cli.py
+    python scripts/system_tests/21_system_test_cli.py
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 DEBUG_DIR = ROOT / "target" / "debug"
 CLI_EXE = DEBUG_DIR / "winsounddeck-cli.exe"
 GUI_EXE = DEBUG_DIR / "WinSoundDeck.exe"
